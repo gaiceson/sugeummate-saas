@@ -52,6 +52,13 @@ export function seeOther(path: string): Response {
   return new Response(null, { status: 303, headers: { Location: path, 'Cache-Control': 'no-store' } });
 }
 
+/** 302 Found, used by the OAuth routes, which are only ever opened with GET. */
+export function found(location: string, cookies: string[] = []): Response {
+  const res = new Response(null, { status: 302, headers: { Location: location, 'Cache-Control': 'no-store' } });
+  for (const c of cookies) res.headers.append('Set-Cookie', c);
+  return res;
+}
+
 /** RFC 5987 Content-Disposition for arbitrary (e.g. Korean) filenames. */
 export function attachment(filename: string): string {
   const ascii = filename.replace(/[^\x20-\x7e]|["\\]/g, '_');

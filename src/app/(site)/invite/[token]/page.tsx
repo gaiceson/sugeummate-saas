@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { acceptInviteAction } from '@/app/actions';
 import { Flash, type SearchParams } from '@/components/Flash';
+import { OAuthButtons } from '@/components/OAuthButtons';
 import { getDb } from '@/lib/db';
 import { getI18n } from '@/lib/i18n/server';
 import { getInvitation } from '@/lib/services/auth';
@@ -17,13 +18,18 @@ export default async function InvitePage({ params, searchParams }: { params: Pro
   return (
     <div className="auth card">
       <h1>{t.inviteTitle}</h1>
-      {invite ? (
-        <form action={acceptInviteAction}>
+      {invite && (
+        <>
           <Flash d={d} params={await searchParams} />
-          <p>
+          <p style={{ marginTop: 16 }}>
             <strong>{invite.workspace.name}</strong>
             {t.inviteBody}
           </p>
+          <OAuthButtons d={d} invite={token} />
+        </>
+      )}
+      {invite ? (
+        <form action={acceptInviteAction}>
           <input type="hidden" name="token" value={token} />
           <div>
             <label htmlFor="email">{t.email}</label>

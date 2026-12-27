@@ -33,6 +33,11 @@ export default defineConfig({
       PORTONE_API_SECRET: 'e2e-placeholder',
       PORTONE_WEBHOOK_SECRET: 'ZTJlLXBsYWNlaG9sZGVyLXdlYmhvb2s=',
       CRON_SECRET: 'e2e-cron',
+      OAUTH_MOCK_URL: `http://127.0.0.1:${PORT + 1}`,
+      GOOGLE_CLIENT_ID: 'google-e2e',
+      GOOGLE_CLIENT_SECRET: 'google-e2e-secret',
+      KAKAO_CLIENT_ID: 'kakao-e2e',
+      KAKAO_CLIENT_SECRET: 'kakao-e2e-secret',
     },
   },
 });

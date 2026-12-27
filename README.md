@@ -40,6 +40,15 @@ npm start                         # 127.0.0.1:3903, systemd나 pm2로 상시 실
 - `data/`(DB와 업로드 파일)를 백업하세요. 실행 중에는 `sqlite3 data/sugeummate.db ".backup backup.db"`를 사용합니다.
 - `APP_SECRET`을 바꾸면 이미 보낸 거래처 링크가 모두 닫힙니다.
 
+## 간편 로그인 연결
+
+`.env`에 값이 있는 서비스만 버튼이 나타납니다. 바꾼 뒤에는 앱을 다시 시작하세요.
+
+- **Google**: Google Cloud 콘솔에서 웹 애플리케이션용 OAuth 클라이언트를 만들고 승인된 리디렉션 URI에 `https://sugeummate.aiautodeck.com/api/auth/oauth/google/callback`을 등록합니다. 동의 화면을 프로덕션으로 게시해야 누구나 로그인할 수 있습니다.
+- **카카오**: 카카오 로그인을 켜고 Redirect URI에 `https://sugeummate.aiautodeck.com/api/auth/oauth/kakao/callback`을 등록합니다. 동의항목에서 닉네임과 카카오계정(이메일)을 설정하세요. `KAKAO_CLIENT_ID`는 REST API 키입니다. 새 키는 Client Secret이 기본으로 켜져 있으니 `KAKAO_CLIENT_SECRET`도 넣으세요.
+- 인증된 이메일만 받습니다. 같은 이메일의 계정이 있으면 그 계정에 연결합니다.
+- `OAUTH_MOCK_URL`은 테스트용이며, 앱과 모의 서버가 모두 로컬 주소일 때만 동작합니다.
+
 ## 결제 연결
 
 1. 포트원 콘솔에서 **이지페이(KICC) 신모듈** 채널을 만들고 상점 ID, 채널 키, V2 API Secret을 `.env`에 넣습니다.

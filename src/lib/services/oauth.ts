@@ -1,0 +1,50 @@
+import type { Db } from '../db';
+import { AppError } from '../errors';
+import { allowSignup, type Env } from '../env';
+import { OAUTH_ONLY } from '../auth/password';
+import type { OAuthProfile } from '../oauth/providers';
+import type { UserRow } from '../types';
+import { consumeInvitation, createOwner, getInvitation, getWorkspace, isSuspended } from './auth';
+
+export interface OAuthSignIn {
+  userId: string;
+  /** Flash message for the first page: the login was attached to an older account, or an invitation could not be used. */
+  notice: '' | 'oauthLinked' | 'inviteSkipped';
+}
+
+/**
+ * Finds or creates the account behind a Google or Kakao login, all in one transaction:
+ * a login seen before, else the account with the same (provider-confirmed) email, else a new account,
+ * which joins the inviting team or gets a workspace of its own.
+ */
+export function signInWithOAuth(db: Db, profile: OAuthProfile, opts: { invite?: string; now?: number; env?: Env } = {}): OAuthSignIn {
+  const now = opts.now ?? Date.now();
+  return db.transaction((): OAuthSignIn => {
+    const enter = (user: UserRow, notice: OAuthSignIn['notice'], invitedTo?: string): OAuthSignIn => {
+      if (isSuspended(user, getWorkspace(db, user.workspace_id)!, now)) throw new AppError('team_suspended');
+      // One account belongs to one workspace, so somebody who already has one cannot also join a team.
+      return { userId: user.id, notice: invitedTo && invitedTo !== user.workspace_id ? 'inviteSkipped' : notice };
+    };
+    const link = (userId: string) =>
+      db.prepare('INSERT INTO oauth_accounts (provider, provider_user_id, user_id, email, created_at) VALUES (?, ?, ?, ?, ?)').run(profile.provider, profile.id, userId, profile.email, now);
+
+    const known = db.prepare('SELECT u.* FROM oauth_accounts o JOIN users u ON u.id = o.user_id WHERE o.provider = ? AND o.provider_user_id = ?').get(profile.provider, profile.id) as UserRow | undefined;
+    if (known) return enter(known, '', opts.invite && getInvitation(db, opts.invite, now)?.workspace.id);
+
+    const invite = opts.invite ? getInvitation(db, opts.invite, now) : null;
+    if (opts.invite && !invite) throw new AppError('invite_invalid');
+    if (invite && invite.email !== profile.email) throw new AppError('invite_email_mismatch');
+
+    const sameEmail = db.prepare('SELECT * FROM users WHERE email = ?').get(profile.email) as UserRow | undefined;
+    if (sameEmail) {
+      link(sameEmail.id);
+      return enter(sameEmail, 'oauthLinked', invite?.workspace.id);
+    }
+
+    const user = { email: profile.email, name: profile.name || profile.email.split('@')[0]!.slice(0, 60), passwordHash: OAUTH_ONLY };
+    if (!invite && !allowSignup(opts.env)) throw new AppError('signup_disabled');
+    const userId = invite ? consumeInvitation(db, opts.invite!, invite, user, now) : createOwner(db, profile.name ? `${profile.name}의 사업장` : '내 사업장', user, now).userId;
+    link(userId);
+    return { userId, notice: '' };
+  }).immediate();
+}

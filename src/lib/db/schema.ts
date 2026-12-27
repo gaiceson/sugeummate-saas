@@ -178,4 +178,16 @@ export const MIGRATIONS: Step[] = [
 
   CREATE TABLE rate_limits (key TEXT PRIMARY KEY, count INTEGER NOT NULL, window_start INTEGER NOT NULL);
   `,
+  // 2: 구글·카카오 간편 로그인
+  `
+  CREATE TABLE oauth_accounts (
+    provider TEXT NOT NULL CHECK (provider IN ('google','kakao')),
+    provider_user_id TEXT NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (provider, provider_user_id)
+  );
+  CREATE INDEX oauth_accounts_user ON oauth_accounts(user_id);
+  `,
 ];

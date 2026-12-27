@@ -2,7 +2,8 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { loginAction } from '@/app/actions';
-import { Flash, type SearchParams } from '@/components/Flash';
+import { Flash, param, type SearchParams } from '@/components/Flash';
+import { OAuthButtons } from '@/components/OAuthButtons';
 import { getAuth } from '@/lib/auth/current';
 import { getI18n } from '@/lib/i18n/server';
 
@@ -14,11 +15,13 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   if (await getAuth()) redirect('/dashboard');
   const { d } = await getI18n();
   const t = d.auth;
+  const query = await searchParams;
   return (
     <div className="auth card">
       <h1>{t.loginTitle}</h1>
+      <Flash d={d} params={query} />
+      <OAuthButtons d={d} next={param(query, 'next')} invite={param(query, 'invite')} />
       <form action={loginAction}>
-        <Flash d={d} params={await searchParams} />
         <div>
           <label htmlFor="email">{t.email}</label>
           <input id="email" name="email" type="email" autoComplete="email" required maxLength={254} />

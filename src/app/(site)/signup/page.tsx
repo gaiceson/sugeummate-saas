@@ -2,7 +2,8 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { signupAction } from '@/app/actions';
-import { Flash, type SearchParams } from '@/components/Flash';
+import { Flash, param, type SearchParams } from '@/components/Flash';
+import { OAuthButtons } from '@/components/OAuthButtons';
 import { getAuth } from '@/lib/auth/current';
 import { allowSignup } from '@/lib/env';
 import { getI18n } from '@/lib/i18n/server';
@@ -15,12 +16,14 @@ export default async function SignupPage({ searchParams }: { searchParams: Promi
   if (await getAuth()) redirect('/dashboard');
   const { d } = await getI18n();
   const t = d.auth;
+  const query = await searchParams;
   return (
     <div className="auth card">
       <h1>{t.signupTitle}</h1>
+      <Flash d={d} params={query} />
+      {allowSignup() && <OAuthButtons d={d} next={param(query, 'next')} />}
       {allowSignup() ? (
         <form action={signupAction}>
-          <Flash d={d} params={await searchParams} />
           <div>
             <label htmlFor="workspaceName">{t.workspace}</label>
             <input id="workspaceName" name="workspaceName" autoComplete="organization" required maxLength={100} />

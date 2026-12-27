@@ -285,3 +285,67 @@ test('발행한 청구서의 거래처를 바꾸면 이전 링크가 닫힌다',
   const old = await openAsClient(browser, link);
   await expect(old.getByTestId('portal-total')).toHaveCount(0);
 });
+
+/** The consent page of the stand-in for Google and Kakao (scripts/e2e-oauth-mock.mjs). */
+async function consent(page: Page, email: string, name = '이간편'): Promise<void> {
+  await expect(page.getByRole('heading')).toContainText('mock');
+  await page.getByLabel('email').fill(email);
+  await page.getByLabel('name').fill(name);
+  await page.getByRole('button', { name: 'agree' }).click();
+}
+const newEmail = () => `oauth-${Date.now()}-${randomInt(1e9)}@example.com`;
+
+for (const button of ['Google로 계속하기', '카카오로 계속하기']) {
+  test(`가입 화면에서 "${button}"로 바로 시작하고, 다시 로그인할 수 있다`, async ({ page }) => {
+    const email = newEmail();
+    await page.setExtraHTTPHeaders({ 'CF-Connecting-IP': ip() });
+    await page.goto('/signup');
+    await expect(page.getByText('또는 이메일로 계속하기')).toBeVisible();
+    await page.getByRole('link', { name: button }).click();
+    await consent(page, email);
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByTestId('workspace-name')).toHaveText('이간편의 사업장');
+    await page.getByRole('button', { name: '로그아웃' }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    await page.getByRole('link', { name: button }).click();
+    await consent(page, email);
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByTestId('workspace-name')).toHaveText('이간편의 사업장');
+  });
+}
+
+test('간편 로그인을 취소하거나 이메일이 인증되지 않았으면 이유를 알려준다', async ({ page }) => {
+  await page.setExtraHTTPHeaders({ 'CF-Connecting-IP': ip() });
+  await page.goto('/login');
+  await page.getByRole('link', { name: '카카오로 계속하기' }).click();
+  await page.getByRole('button', { name: 'cancel' }).click();
+  await expect(page.getByTestId('flash-error')).toContainText('완료하지 못했습니다');
+  await page.getByRole('link', { name: 'Google로 계속하기' }).click();
+  await page.getByLabel('unverified').check();
+  await consent(page, newEmail());
+  await expect(page.getByTestId('flash-error')).toContainText('이메일 인증이 끝나지 않은');
+  await page.getByRole('link', { name: 'EN' }).click();
+  await expect(page.getByRole('link', { name: 'Continue with Google' })).toBeVisible();
+});
+
+test('초대 링크에서 간편 로그인으로 팀에 참여한다', async ({ page, browser }) => {
+  await start(page, { bank: false });
+  await page.goto('/dashboard/billing');
+  await page.getByTestId('pay-business').click();
+  await expect(page.getByTestId('current-plan')).toHaveText('Business');
+  await page.goto('/dashboard/team');
+  const email = newEmail();
+  await page.getByLabel('이메일').fill(email);
+  await page.getByRole('button', { name: '초대 링크 만들기' }).click();
+  const mate = await openAsClient(browser, await page.getByTestId('invite-link').inputValue());
+  await mate.getByRole('link', { name: 'Google로 계속하기' }).click();
+  await consent(mate, newEmail());
+  await expect(mate.getByTestId('flash-error')).toContainText('초대받은 이메일과 다른');
+  // Cancelling leads to the login page, from where trying again still accepts the invitation.
+  await mate.getByRole('link', { name: '카카오로 계속하기' }).click();
+  await mate.getByRole('button', { name: 'cancel' }).click();
+  await expect(mate).toHaveURL(/\/login\?error=oauth_failed/);
+  await mate.getByRole('link', { name: 'Google로 계속하기' }).click();
+  await consent(mate, email);
+  await expect(mate.getByTestId('workspace-name')).toHaveText('한결디자인');
+});

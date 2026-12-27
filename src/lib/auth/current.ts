@@ -8,8 +8,9 @@ import { getAppUrl } from '../env';
 import { clientIp } from '../rate-limit';
 import { getSessionContext, SESSION_TTL_MS } from '../services/auth';
 import type { AuthContext } from '../types';
+import { SESSION_COOKIE } from './cookie';
 
-export const SESSION_COOKIE = 'sm_session';
+export { SESSION_COOKIE };
 
 /** The logged-in user and their workspace, or null. Deduplicated per request. */
 export const getAuth = cache(async (): Promise<AuthContext | null> => {

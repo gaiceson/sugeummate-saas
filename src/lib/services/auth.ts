@@ -7,7 +7,7 @@ import { logActivity } from '../activity';
 import { limitsFor } from '../plans';
 import { sha256Hex } from '../tokens';
 import { normalizeEmail, requireText } from '../validate';
-import { dummyHash, hashPassword, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, verifyPassword } from '../auth/password';
+import { dummyHash, hashPassword, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, OAUTH_ONLY, verifyPassword } from '../auth/password';
 import type { AuthContext, Role, UserRow, WorkspaceRow } from '../types';
 
 export const SESSION_TTL_MS = 30 * 86_400_000;
@@ -23,7 +23,13 @@ async function prepareUser(db: Db, input: { email: unknown; password: unknown; n
   return { email, name, passwordHash: await hashPassword(password) };
 }
 
-function insertUser(db: Db, workspaceId: string, role: Role, u: { email: string; name: string; passwordHash: string }, now: number): string {
+export interface NewUser {
+  email: string;
+  name: string;
+  passwordHash: string;
+}
+
+function insertUser(db: Db, workspaceId: string, role: Role, u: NewUser, now: number): string {
   const id = newId();
   try {
     db.prepare('INSERT INTO users (id, workspace_id, email, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, workspaceId, u.email, u.name, u.passwordHash, role, now);
@@ -35,6 +41,15 @@ function insertUser(db: Db, workspaceId: string, role: Role, u: { email: string;
   return id;
 }
 
+/** A new workspace with `user` as its owner. */
+export function createOwner(db: Db, workspaceName: string, user: NewUser, now: number): { userId: string; workspaceId: string } {
+  const workspaceId = newWorkspaceId();
+  return db.transaction(() => {
+    db.prepare('INSERT INTO workspaces (id, name, created_at) VALUES (?, ?, ?)').run(workspaceId, workspaceName, now);
+    return { userId: insertUser(db, workspaceId, 'owner', user, now), workspaceId };
+  }).immediate();
+}
+
 /** Creates a user with their own workspace. `force` bypasses ALLOW_SIGNUP (seed script only). */
 export async function signup(
   db: Db,
@@ -43,14 +58,7 @@ export async function signup(
 ): Promise<{ userId: string; workspaceId: string }> {
   if (!opts.force && !allowSignup(opts.env)) throw new AppError('signup_disabled');
   const workspaceName = requireText(input.workspaceName, 100);
-  const user = await prepareUser(db, input);
-  const workspaceId = newWorkspaceId();
-  const now = Date.now();
-  const userId = db.transaction(() => {
-    db.prepare('INSERT INTO workspaces (id, name, created_at) VALUES (?, ?, ?)').run(workspaceId, workspaceName, now);
-    return insertUser(db, workspaceId, 'owner', user, now);
-  }).immediate();
-  return { userId, workspaceId };
+  return createOwner(db, workspaceName, await prepareUser(db, input), Date.now());
 }
 
 export function getWorkspace(db: Db, id: string): WorkspaceRow | null {
@@ -58,17 +66,18 @@ export function getWorkspace(db: Db, id: string): WorkspaceRow | null {
 }
 
 /** Team seats belong to Business: when the pass lapses, members (never the owner) are locked out until it is renewed. */
-function isSuspended(user: UserRow, workspace: WorkspaceRow, now: number): boolean {
+export function isSuspended(user: UserRow, workspace: WorkspaceRow, now: number): boolean {
   return user.role !== 'owner' && !limitsFor(workspace, now).team;
 }
 
-/** Unknown email and wrong password are indistinguishable, in message and in timing. */
+/** Unknown email, wrong password and an account without a password are indistinguishable, in message and in timing. */
 export async function login(db: Db, emailRaw: unknown, passwordRaw: unknown, now: number = Date.now()): Promise<UserRow> {
   const email = typeof emailRaw === 'string' ? emailRaw.trim().toLowerCase() : '';
   const password = typeof passwordRaw === 'string' ? passwordRaw.slice(0, MAX_PASSWORD_LENGTH + 1) : '';
   const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as UserRow | undefined;
-  const ok = await verifyPassword(password, user?.password_hash ?? (await dummyHash()));
-  if (!user || !ok) throw new AppError('invalid_credentials');
+  const hash = user && user.password_hash !== OAUTH_ONLY ? user.password_hash : null;
+  const ok = await verifyPassword(password, hash ?? (await dummyHash()));
+  if (!user || !hash || !ok) throw new AppError('invalid_credentials');
   if (isSuspended(user, getWorkspace(db, user.workspace_id)!, now)) throw new AppError('team_suspended');
   return user;
 }
@@ -137,6 +146,14 @@ export function getInvitation(db: Db, token: string, now: number = Date.now()): 
   return row && workspace && limitsFor(workspace, now).team ? { id: row.id, email: row.email, workspace } : null;
 }
 
+/** Uses the invitation up and creates the member. */
+export function consumeInvitation(db: Db, token: string, invite: { id: string; workspace: WorkspaceRow }, user: NewUser, now: number): string {
+  if (db.prepare('DELETE FROM invitations WHERE id = ? AND token_hash = ?').run(invite.id, sha256Hex(token)).changes !== 1) throw new AppError('invite_invalid');
+  const id = insertUser(db, invite.workspace.id, 'member', user, now);
+  logActivity(db, invite.workspace.id, null, { label: user.email, ip: '' }, 'member_joined', now);
+  return id;
+}
+
 /** Joins the inviting workspace. The address is the invited one, never one supplied by the visitor. */
 export async function acceptInvitation(db: Db, token: string, input: { name: unknown; password: unknown }, now: number = Date.now()): Promise<string> {
   const started = Date.now();
@@ -146,10 +163,7 @@ export async function acceptInvitation(db: Db, token: string, input: { name: unk
   return db.transaction(() => {
     // Hashing takes a while: the invitation and the plan must still be valid when the member is created.
     if (!getInvitation(db, token, now + Date.now() - started)) throw new AppError('invite_invalid');
-    if (db.prepare('DELETE FROM invitations WHERE id = ? AND token_hash = ?').run(invite.id, sha256Hex(token)).changes !== 1) throw new AppError('invite_invalid');
-    const id = insertUser(db, invite.workspace.id, 'member', user, now);
-    logActivity(db, invite.workspace.id, null, { label: user.email, ip: '' }, 'member_joined', now);
-    return id;
+    return consumeInvitation(db, token, invite, user, now);
   }).immediate();
 }
 

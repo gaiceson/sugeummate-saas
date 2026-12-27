@@ -37,6 +37,9 @@ export async function verifyPassword(password: string, stored: string): Promise<
   }
 }
 
+/** Stored instead of a hash for accounts made with Google or Kakao. No password matches it. */
+export const OAUTH_ONLY = '!oauth-only!';
+
 /** Hash of a throwaway password, verified against on unknown emails to keep login timing uniform. */
 let dummy: Promise<string> | undefined;
 export function dummyHash(): Promise<string> {

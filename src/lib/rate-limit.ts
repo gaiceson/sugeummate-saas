@@ -53,6 +53,8 @@ export const LIMITS = {
   loginEmail: [10, 15 * 60],
   signupIp: [10, 60 * 60],
   inviteIp: [20, 60 * 60],
+  /** Google/Kakao login; each one takes two requests (start and callback). */
+  oauthIp: [40, 10 * 60],
   /** Portal submissions (payment report, tax-invoice request), per client IP and per invoice. */
   portalIp: [20, 10 * 60],
   portalInvoice: [20, 60 * 60],

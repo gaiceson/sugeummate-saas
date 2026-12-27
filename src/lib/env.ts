@@ -68,6 +68,16 @@ export function easyPayProviders(env: Env = process.env): EasyPay[] {
   return EASY_PAY.filter((p) => wanted.includes(p));
 }
 
+/**
+ * Base URL of a stand-in for Google and Kakao, for tests without a network. It decides who somebody is, so it
+ * only works when both it and the site itself are on this machine.
+ */
+export function oauthMockUrl(env: Env = process.env): string | null {
+  const origin = normalizeOrigin(env.OAUTH_MOCK_URL);
+  // getAppUrl() falls back to localhost, so a missing APP_URL must not count as local here.
+  return origin && normalizeOrigin(env.APP_URL) && isLocalOrigin(env) && isLocalOrigin({ APP_URL: origin }) ? origin : null;
+}
+
 /** Human-readable warnings for missing/unsafe configuration. Never throws, never prints a secret. */
 export function validateEnv(env: Env = process.env): string[] {
   const w: string[] = [];
@@ -79,6 +89,8 @@ export function validateEnv(env: Env = process.env): string[] {
   if (!env.DATABASE_URL) w.push('DATABASE_URL이 없어 file:./data/sugeummate.db를 사용합니다.');
   if (!env.UPLOAD_DIR) w.push('UPLOAD_DIR이 없어 ./data/uploads를 사용합니다.');
   if (!secretEnv('CRON_SECRET', env)) w.push('CRON_SECRET이 없어 /api/cron/overdue-check가 모든 요청을 거부합니다.');
+  if (Boolean(secretEnv('GOOGLE_CLIENT_ID', env)) !== Boolean(secretEnv('GOOGLE_CLIENT_SECRET', env))) w.push('GOOGLE_CLIENT_ID와 GOOGLE_CLIENT_SECRET 중 하나만 있어 구글 로그인이 꺼져 있습니다.');
+  if (env.OAUTH_MOCK_URL) w.push(oauthMockUrl(env) ? 'OAUTH_MOCK_URL: 간편 로그인이 모의 서버를 사용합니다.' : 'OAUTH_MOCK_URL은 로컬 주소에서만 동작하므로 무시합니다.');
   if ((env.BILLING_PROVIDER ?? '').trim().toLowerCase() !== 'portone_v2') w.push('BILLING_PROVIDER가 portone_v2가 아니어서 결제가 꺼져 있습니다.');
   else if ((env.BILLING_MODE ?? '').trim().toLowerCase() === 'mock') {
     w.push(billingMode(env) === 'mock' ? 'BILLING_MODE=mock: 실제 결제 없이 이용권이 발급됩니다.' : 'BILLING_MODE=mock은 로컬 주소에서만 동작합니다. 결제가 꺼져 있습니다.');
