@@ -176,32 +176,3 @@ export function PaymentReturn({ d, paymentId }: { d: Dict; paymentId: string }) 
   }, [paymentId, finish, router]);
   return <OkText>{d.billing.confirming}</OkText>;
 }
-
-export function Recheck({ d, paymentId }: { d: Dict; paymentId: string }) {
-  const finish = useFinish();
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  return (
-    <>
-      <button
-        type="button"
-        className="btn btn-line btn-s"
-        disabled={busy}
-        onClick={() => {
-          setBusy(true);
-          complete(paymentId).then(finish, (e) => {
-            setMessage(messageOf(d, e));
-            setBusy(false);
-          });
-        }}
-      >
-        {d.billing.recheck}
-      </button>
-      {message && (
-        <p className="hint" role="alert">
-          {message}
-        </p>
-      )}
-    </>
-  );
-}

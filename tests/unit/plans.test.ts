@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { effectivePlan, limitsFor, replayPasses, type Pass, type PlanState } from '@/lib/plans';
+import { effectivePlan, limitsFor, passPeriods, replayPasses, type Pass, type PlanState } from '@/lib/plans';
 import { DAY, NOW } from '../helpers';
 
 const free: PlanState = { plan: 'free', plan_expires_at: null };
@@ -38,6 +38,18 @@ describe('이용권', () => {
     expect(daysLeft(s)).toBeCloseTo(35 + 29, 5);
   });
   it('업그레이드에 합쳐진 Pro만 환불하면 Business 30일이 남는다', () => expect(replayPasses([buy('a', 'pro', 0, 15), buy('b', 'business', 10)])).toEqual(until('business', 40)));
+  describe('건별 사용 기간', () => {
+    const days = (...passes: Pass[]) => Object.fromEntries([...passPeriods(passes)].map(([id, p]) => [id, p === 'merged' ? p : [(p.start - NOW) / DAY, (p.end - NOW) / DAY].map((n) => Math.round(n * 10) / 10)]));
+    it('연장분은 앞 이용권이 끝난 뒤에 시작한다', () => expect(days(buy('a', 'pro', 0), buy('b', 'pro', 18))).toEqual({ a: [0, 30], b: [30, 60] }));
+    it('끝난 뒤 다시 사면 산 날부터다', () => expect(days(buy('a', 'pro', 0), buy('b', 'pro', 33))).toEqual({ a: [0, 30], b: [33, 63] }));
+    it('업그레이드하면 Pro는 그날 끝나고 남은 기간은 Business에 더해진다', () => expect(days(buy('a', 'pro', 0), buy('b', 'business', 10))).toEqual({ a: [0, 10], b: [10, 51.8] }));
+    it('업그레이드한 뒤 연장하면 더해진 기간은 마지막 이용권에 붙는다', () => expect(days(buy('a', 'pro', 0), buy('b', 'business', 10), buy('c', 'business', 20))).toEqual({ a: [0, 10], b: [10, 40], c: [40, 81.8] }));
+    it('시작하지 않은 Pro 연장분은 Business 기간에 통째로 합쳐진다', () => expect(days(buy('a', 'pro', 0), buy('b', 'pro', 5), buy('c', 'business', 10))).toEqual({ a: [0, 10], b: 'merged', c: [10, 69.6] }));
+    it('합쳐졌던 연장분도 업그레이드를 부분 환불하면 제 기간을 찾는다', () => expect(days(buy('a', 'pro', 0), buy('b', 'pro', 5), buy('c', 'business', 10, 15))).toEqual({ a: [0, 35], b: [35, 65], c: [10, 15] }));
+    it('부분 환불하면 그날 끝난다', () => expect(days(buy('a', 'pro', 0, 3))).toEqual({ a: [0, 3] }));
+    it('업그레이드를 부분 환불하면 Pro가 다시 이어진다', () => expect(days(buy('a', 'pro', 0), buy('b', 'business', 10, 15))).toEqual({ a: [0, 35], b: [10, 15] }));
+    it('시작 전에 환불한 연장분은 기간이 없다', () => expect(days(buy('a', 'pro', 0), buy('b', 'pro', 5, 20))).toEqual({ a: [0, 30] }));
+  });
   it('만료되면 Free 한도로 돌아간다', () => {
     expect(effectivePlan(until('business', 1), NOW)).toBe('business');
     expect(effectivePlan(until('business', 0), NOW)).toBe('free');

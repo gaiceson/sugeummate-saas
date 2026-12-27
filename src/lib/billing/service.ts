@@ -2,7 +2,7 @@ import type { Db } from '../db';
 import { AppError } from '../errors';
 import { allowTestChannel, billingMode, getAppUrl, secretEnv, type Env } from '../env';
 import { logActivity } from '../activity';
-import { DAY_MS, effectivePlan, PRICES, replayPasses, type Pass, type Tier } from '../plans';
+import { DAY_MS, effectivePlan, passPeriods, PRICES, replayPasses, type Pass, type Period, type Tier } from '../plans';
 import { getWorkspace, requireOwner } from '../services/auth';
 import { canceledAt, findMismatch, portoneFetcher, type FetchPayment, type PortOnePayment } from './portone';
 import type { AuthContext, BillingPaymentRow } from '../types';
@@ -68,20 +68,24 @@ export function defaultFetcher(db: Db, env: Env = process.env): FetchPayment {
   return mode === 'mock' ? mockFetcher(db, env) : portoneFetcher(env);
 }
 
+/** The passes that count: paid for, or used until a partial refund, and bought in a mode that is still allowed. */
+function countedPasses(db: Db, workspaceId: string, env: Env): Pass[] {
+  const sources = ['live', 'seed', ...(allowTestChannel(env) ? ['test'] : []), ...(billingMode(env) === 'mock' ? ['mock'] : [])];
+  return db
+    .prepare(
+      `SELECT payment_id AS id, tier, granted_at AS at, ended_at AS endedAt FROM billing_payments
+       WHERE workspace_id = ? AND granted_at IS NOT NULL AND (status = 'paid' OR ended_at IS NOT NULL) AND source IN (${sources.map(() => '?').join(',')}) ORDER BY granted_at, payment_id`,
+    )
+    .all(workspaceId, ...sources) as Pass[];
+}
+
 /**
  * Rebuilds the plan from the passes that are still paid for, in the order they were granted. Granting and
  * refunding share this one calculation: a full refund takes back everything its payment had added, a partial
  * one only what was still unused.
  */
 export function recomputePlan(db: Db, workspaceId: string, env: Env = process.env): void {
-  const sources = ['live', 'seed', ...(allowTestChannel(env) ? ['test'] : []), ...(billingMode(env) === 'mock' ? ['mock'] : [])];
-  const passes = db
-    .prepare(
-      `SELECT payment_id AS id, tier, granted_at AS at, ended_at AS endedAt FROM billing_payments
-       WHERE workspace_id = ? AND granted_at IS NOT NULL AND (status = 'paid' OR ended_at IS NOT NULL) AND source IN (${sources.map(() => '?').join(',')}) ORDER BY granted_at, payment_id`,
-    )
-    .all(workspaceId, ...sources) as Pass[];
-  const state = replayPasses(passes);
+  const state = replayPasses(countedPasses(db, workspaceId, env));
   db.prepare('UPDATE workspaces SET plan = ?, plan_expires_at = ? WHERE id = ?').run(state.plan, state.plan_expires_at, workspaceId);
 }
 
@@ -214,8 +218,14 @@ export async function reconcilePayments(db: Db, opts: { fetchPayment?: FetchPaym
   return result;
 }
 
-/** The latest 30 orders. Filtering by status happens before the limit, so failed attempts cannot push real payments out. */
-export function listPayments(db: Db, workspaceId: string, statuses?: BillingPaymentRow['status'][]): BillingPaymentRow[] {
-  const only = statuses ? `AND status IN (${statuses.map(() => '?').join(',')})` : '';
-  return db.prepare(`SELECT * FROM billing_payments WHERE workspace_id = ? ${only} ORDER BY created_at DESC, payment_id DESC LIMIT 30`).all(workspaceId, ...(statuses ?? [])) as BillingPaymentRow[];
+/**
+ * The payment history: the latest 30 orders that were really charged, each with the time it is used. Orders left
+ * unpaid or failed stay in the table only. Refunded and refused ("mismatch") payments are shown, as money moved.
+ */
+export function listPayments(db: Db, workspaceId: string, env: Env = process.env): (BillingPaymentRow & { period: Period | 'merged' | null })[] {
+  const periods = passPeriods(countedPasses(db, workspaceId, env));
+  const rows = db
+    .prepare(`SELECT * FROM billing_payments WHERE workspace_id = ? AND status IN ('paid','refunded','mismatch') ORDER BY created_at DESC, payment_id DESC LIMIT 30`)
+    .all(workspaceId) as BillingPaymentRow[];
+  return rows.map((r) => ({ ...r, period: periods.get(r.payment_id) ?? null }));
 }

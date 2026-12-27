@@ -506,7 +506,7 @@ test('요금제 카드는 선택만 되고, 아래 결제 버튼을 눌러야 �
   expect(await asked()).toEqual([['TRANSFER', 49000]]);
 });
 
-test('결제 내역에 실패한 시도는 나오지 않고, 휴대폰에서도 한 건이 한눈에 보인다', async ({ page }) => {
+test('결제 내역에는 실제로 결제한 건만 사용 기간과 함께 나온다', async ({ page }) => {
   await start(page, { bank: false });
   await page.setViewportSize({ width: 375, height: 740 });
   const order = async (tier: string) => {
@@ -520,18 +520,18 @@ test('결제 내역에 실패한 시도는 나오지 않고, 휴대폰에서도 
   db.close();
   await page.goto('/dashboard/billing');
   await expect(page.getByText('결제 내역이 없습니다.')).toBeVisible();
-  await expect(page.getByText(failed)).toHaveCount(0);
 
   const pending = await order('business');
   await buy(page, 'Business');
   await expect(page.getByTestId('current-plan')).toHaveText('Business');
   const rows = page.getByTestId('payments').locator('tbody tr');
-  await expect(rows).toHaveCount(2);
-  await expect(rows.filter({ hasText: pending })).toContainText('결제 전');
-  await expect(rows.filter({ hasText: '결제완료' })).toHaveCount(1);
-  await expect(page.getByText(failed)).toHaveCount(0);
-  // Date, pass, amount and status are each on one line and inside the card, without scrolling sideways.
-  for (const cell of await rows.first().locator('td:nth-child(-n+4)').all()) {
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('결제완료');
+  for (const id of [failed, pending]) await expect(page.getByText(id)).toHaveCount(0);
+  const expires = (await page.getByTestId('plan-expires').innerText()).slice(0, 10);
+  await expect(rows.locator('td:nth-child(3)')).toHaveText(new RegExp(`^\\d{4}-\\d{2}-\\d{2} ~ ${expires}$`));
+  // Date, pass, period, amount and status are each on one line and inside the card, without scrolling sideways.
+  for (const cell of await rows.first().locator('td:nth-child(-n+5)').all()) {
     const box = (await cell.boundingBox())!;
     expect(box.height).toBeLessThan(34);
     expect(box.x + box.width).toBeLessThanOrEqual(375 - 32);

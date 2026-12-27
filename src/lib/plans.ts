@@ -55,17 +55,21 @@ const PRO_TO_BUSINESS = PRICES.pro / PRICES.business;
  * Same tier: remaining time + 30 days, used oldest first. Different tier: the result is the higher tier, the
  * Business pass is used first, and time bought at the Pro price is converted by value. Every pass keeps its own
  * remaining time, so ending one never touches time that was paid for with another.
+ * `onUse` is told, in order of time, which pass each stretch is used from and on which plan.
  */
-export function replayPasses(passes: readonly Pass[]): PlanState {
+export function replayPasses(passes: readonly Pass[], onUse?: (id: string, from: number, to: number, plan: Plan) => void): PlanState {
   let plan: Plan = 'free';
   let clock = 0;
   let left: { id: string; tier: Tier; ms: number }[] = [];
 
   const advance = (to: number) => {
     let gone = to - clock;
+    let from = clock;
     clock = to;
     for (const s of left) {
       const used = Math.min(s.ms, gone);
+      if (used > 0) onUse?.(s.id, from, from + used, plan);
+      from += used;
       s.ms -= used;
       gone -= used;
     }
@@ -101,5 +105,40 @@ export function replayPasses(passes: readonly Pass[]): PlanState {
     }
     if (plan !== 'business') plan = p.tier;
   }
-  return left.length === 0 ? { plan: 'free', plan_expires_at: null } : { plan, plan_expires_at: clock + left.reduce((a, s) => a + s.ms, 0) };
+  if (left.length === 0) return { plan: 'free', plan_expires_at: null };
+  let end = clock;
+  for (const s of left) {
+    onUse?.(s.id, end, end + s.ms, plan);
+    end += s.ms;
+  }
+  return { plan, plan_expires_at: end };
+}
+
+export interface Period {
+  start: number;
+  end: number;
+}
+
+/**
+ * When each pass is used, for the payment history. A Pro pass that was upgraded ends at the upgrade: what was
+ * left of it lengthens the Business pass, as the pricing notes say. One upgraded before it began is `merged` as a
+ * whole. A pass refunded before it began has no entry.
+ */
+export function passPeriods(passes: readonly Pass[]): Map<string, Period | 'merged'> {
+  const tier = new Map(passes.map((p) => [p.id, p.tier]));
+  const periods = new Map<string, Period | 'merged'>();
+  let last: { id: string; period: Period } | null = null;
+  replayPasses(passes, (id, start, end, plan) => {
+    if (last && last.id !== id && plan === 'business' && tier.get(id) === 'pro') {
+      last.period.end = end;
+      if (!periods.has(id)) periods.set(id, 'merged');
+      return;
+    }
+    const own = periods.get(id);
+    const period = own && own !== 'merged' ? own : { start, end };
+    period.end = end;
+    periods.set(id, period);
+    last = { id, period };
+  });
+  return periods;
 }

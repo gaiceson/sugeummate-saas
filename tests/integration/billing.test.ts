@@ -78,12 +78,24 @@ describe('결제 확인', () => {
     expect(ws().plan).toBe('free');
     expect(listPayments(db, a.workspace.id)[0]!.status).toBe('mismatch');
   });
-  it('결제 내역에서 실패한 시도를 빼도 저장은 남고, 실패가 많아도 결제완료 내역이 밀려나지 않는다', async () => {
+  it('결제 내역에는 실제로 결제된 건만 나오고, 시도가 많아도 밀려나지 않는다', async () => {
     const paid = await buy();
     for (let i = 1; i <= 31; i++) settle(db, order('pro', NOW + i).paymentId, { ...payment('x', 29_000), status: 'FAILED' });
-    const pending = order('pro', NOW + 100).paymentId;
-    expect(listPayments(db, a.workspace.id, ['paid', 'pending']).map((p) => p.payment_id)).toEqual([pending, paid]);
-    expect(db.prepare(`SELECT COUNT(*) AS n FROM billing_payments WHERE status = 'failed'`).get()).toEqual({ n: 31 });
+    for (let i = 1; i <= 31; i++) order('pro', NOW + 100 + i);
+    expect(listPayments(db, a.workspace.id).map((p) => p.payment_id)).toEqual([paid]);
+    expect(db.prepare('SELECT status, COUNT(*) AS n FROM billing_payments GROUP BY status ORDER BY status').all()).toEqual([{ status: 'failed', n: 31 }, { status: 'paid', n: 1 }, { status: 'pending', n: 31 }]);
+  });
+  it('결제 내역의 사용 기간은 이어지고, 마지막 날은 만료일과 같다', async () => {
+    await buy('pro', NOW);
+    await buy('pro', NOW + 5 * DAY);
+    const [second, first] = listPayments(db, a.workspace.id);
+    expect(first!.period).toEqual({ start: NOW, end: NOW + 30 * DAY });
+    expect(second!.period).toEqual({ start: NOW + 30 * DAY, end: ws().plan_expires_at });
+  });
+  it('전액 환불한 결제는 내역에 남고 사용 기간은 없다', async () => {
+    const id = await buy();
+    settle(db, id, { ...payment(id, 29_000), status: 'CANCELLED' }, { now: NOW + DAY });
+    expect(listPayments(db, a.workspace.id)).toMatchObject([{ payment_id: id, status: 'refunded', period: null }]);
   });
   it('Pro 금액으로 Business를 살 수 없다', async () => {
     const { paymentId } = order('business');
