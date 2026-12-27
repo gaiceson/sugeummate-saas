@@ -48,7 +48,7 @@ export default async function PortalPage({ params, searchParams }: { params: Pro
             // eslint-disable-next-line @next/next/no-img-element -- a private upload served by our own route
             <img src={fileUrl('logo')} alt={w.name} className="portal-logo" />
           ) : (
-            <strong style={{ fontSize: '1.125rem' }}>{w.name}</strong>
+            <strong className="portal-name">{w.name}</strong>
           )}
           <LangToggle locale={locale} label={d.common.language} />
         </header>
@@ -64,7 +64,7 @@ export default async function PortalPage({ params, searchParams }: { params: Pro
           </p>
           <p style={{ marginTop: 8 }}>
             {t.due} {locale === 'ko' ? koreanDate(inv.due_date) : inv.due_date}
-            {late > 0 && ` · ${late}${t.late}`}
+            {late > 0 && ` (${late}${t.late})`}
           </p>
         </section>
 

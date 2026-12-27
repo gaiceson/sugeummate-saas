@@ -56,15 +56,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       )}
 
       <dl className="cards" data-testid="summary">
-        <div className="stat">
-          <dt>{t.billed}</dt>
-          <dd>{formatWon(s.billed)}</dd>
-        </div>
-        <div className="stat">
-          <dt>{t.collected}</dt>
-          <dd>{formatWon(s.collected)}</dd>
-        </div>
-        <div className="stat">
+        <div className="stat stat-main">
           <dt>{t.unpaid}</dt>
           <dd data-testid="stat-unpaid">{formatWon(s.unpaid)}</dd>
         </div>
@@ -75,6 +67,14 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             {t.cases}
             {s.overdueCount > 0 && <small>{formatWon(s.overdueAmount)}</small>}
           </dd>
+        </div>
+        <div className="stat">
+          <dt>{t.collected}</dt>
+          <dd>{formatWon(s.collected)}</dd>
+        </div>
+        <div className="stat">
+          <dt>{t.billed}</dt>
+          <dd>{formatWon(s.billed)}</dd>
         </div>
         <div className="stat">
           <dt>{t.vat}</dt>

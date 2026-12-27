@@ -42,7 +42,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const link = published ? `${getAppUrl()}${portalPath(db, inv)}` : '';
   const report = reports.find((r) => r.state === 'pending');
   const openTax = taxRequests.find((r) => r.issued_at === null);
-  const contact = [inv.contact_name, inv.contact_email, inv.contact_phone].filter(Boolean).join(' · ');
+  const contact = [inv.contact_name, inv.contact_email, inv.contact_phone].filter(Boolean).join(', ');
 
   return (
     <div className="stack">
@@ -83,8 +83,8 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           </div>
         </div>
         <p className="soft small">
-          {inv.number} · {d.dash.due} {inv.due_date} · {d.taxMode[inv.tax_mode]}
-          {contact && ` · ${contact}`}
+          {inv.number}, {d.dash.due} {inv.due_date}, {d.taxMode[inv.tax_mode]}
+          {contact && `, ${contact}`}
         </p>
       </header>
       <Flash d={d} params={await searchParams} />

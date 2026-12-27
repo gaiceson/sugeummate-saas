@@ -19,6 +19,7 @@
     "cron:overdue": "node --env-file=.env scripts/cron-overdue.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/hahmlet": "^6.0.0",
     "@portone/browser-sdk": "^0.2.3",
     "better-sqlite3": "^13.2.0",
     "next": "^16.5.3",

@@ -15,7 +15,7 @@ export function Reminders({ ctx, suggested, t, copied }: { ctx: ReminderContext;
         {REMINDER_KINDS.map((k) => (
           <button key={k} type="button" className="tab" aria-pressed={k === kind} onClick={() => setKind(k)}>
             {t.kinds[k]}
-            {k === suggested && ` · ${t.suggested}`}
+            {k === suggested && ` (${t.suggested})`}
           </button>
         ))}
       </div>

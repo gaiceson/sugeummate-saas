@@ -97,7 +97,7 @@ export function Checkout({ d, options, easyPay, email }: { d: Dict; options: Tie
       <div className="row">
         {options.map((o) => (
           <button key={o.tier} type="button" className="btn btn-l" disabled={busy || o.action === 'blocked'} onClick={() => pay(o.tier)} data-testid={`pay-${o.tier}`}>
-            {busy ? t.processing : o.action === 'blocked' ? `${o.name} · ${t.higherActive}` : `${o.name} ${o.price} ${o.action === 'extend' ? t.extend : t.buy}`}
+            {busy ? t.processing : o.action === 'blocked' ? `${o.name}: ${t.higherActive}` : `${o.name} ${o.price} ${o.action === 'extend' ? t.extend : t.buy}`}
           </button>
         ))}
       </div>
