@@ -1,13 +1,14 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ErrorText, OkText } from './Flash';
 import type { PreparedPayment } from '@/lib/billing/service';
 import type { EasyPay } from '@/lib/env';
 import { isErrorCode } from '@/lib/errors';
 import type { Dict } from '@/lib/i18n';
-import type { Tier } from '@/lib/plans';
+import { PRICES, type Plan, type Tier } from '@/lib/plans';
+import { formatWon } from '@/lib/tax';
 
 type Method = 'CARD' | 'TRANSFER' | EasyPay;
 
@@ -38,16 +39,16 @@ export interface TierOption {
   action: 'buy' | 'extend' | 'blocked';
 }
 
-export function Checkout({ d, options, easyPay, email }: { d: Dict; options: TierOption[]; easyPay: EasyPay[]; email: string }) {
+export function Checkout({ d, current, options, easyPay, email }: { d: Dict; current: Plan; options: TierOption[]; easyPay: EasyPay[]; email: string }) {
   const t = d.billing;
   const finish = useFinish();
   const [method, setMethod] = useState<Method>('CARD');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [busy, setBusy] = useState<Tier | null>(null);
+  const [error, setError] = useState<{ tier: Tier; text: string } | null>(null);
 
   async function pay(tier: Tier) {
-    setBusy(true);
-    setError('');
+    setBusy(tier);
+    setError(null);
     try {
       const order = await post<PreparedPayment>('/api/billing/portone/prepare', { tier });
       if (order.mode === 'portone_v2') {
@@ -67,26 +68,40 @@ export function Checkout({ d, options, easyPay, email }: { d: Dict; options: Tie
         // Undefined: the browser is being redirected (mobile) and comes back to this page with ?paymentId=.
         if (!res) return;
         if (res.code !== undefined) {
-          setError(res.message || t.canceled);
-          setBusy(false);
+          setError({ tier, text: res.message || t.canceled });
+          setBusy(null);
           return;
         }
       }
       await complete(order.paymentId);
       finish();
-      setBusy(false);
+      setBusy(null);
     } catch (e) {
-      setError(messageOf(d, e));
-      setBusy(false);
+      setError({ tier, text: messageOf(d, e) });
+      setBusy(null);
     }
   }
 
+  /** Fills the bottom of a plan card. The button is stretched over the whole card in CSS, so a click anywhere on it pays, once. */
+  const action = (plan: Plan) => {
+    const o = options.find((x) => x.tier === plan);
+    if (!o) return null;
+    return (
+      <>
+        {error?.tier === o.tier && <ErrorText>{error.text}</ErrorText>}
+        <button type="button" className="btn btn-wide pay-btn" disabled={busy !== null || o.action === 'blocked'} onClick={() => pay(o.tier)} data-testid={`pay-${o.tier}`}>
+          {busy === o.tier ? t.processing : o.action === 'blocked' ? t.higherActive : `${o.name} ${o.price} ${o.action === 'extend' ? t.extend : t.buy}`}
+        </button>
+      </>
+    );
+  };
+
   return (
-    <div className="stack">
-      {error && <ErrorText>{error}</ErrorText>}
-      <fieldset>
-        <legend className="label">{t.method}</legend>
-        <div className="choices">
+    <>
+      <fieldset className="card" disabled={busy !== null}>
+        <legend className="sr">{t.method}</legend>
+        <h2 aria-hidden="true">{t.method}</h2>
+        <div className="choices pay-methods">
           {(['CARD', 'TRANSFER', ...easyPay] as Method[]).map((m) => (
             <label key={m} className="choice">
               <input type="radio" name="method" checked={method === m} onChange={() => setMethod(m)} /> {t[m]}
@@ -94,13 +109,31 @@ export function Checkout({ d, options, easyPay, email }: { d: Dict; options: Tie
           ))}
         </div>
       </fieldset>
-      <div className="row">
-        {options.map((o) => (
-          <button key={o.tier} type="button" className="btn btn-l" disabled={busy || o.action === 'blocked'} onClick={() => pay(o.tier)} data-testid={`pay-${o.tier}`}>
-            {busy ? t.processing : o.action === 'blocked' ? `${o.name}: ${t.higherActive}` : `${o.name} ${o.price} ${o.action === 'extend' ? t.extend : t.buy}`}
-          </button>
-        ))}
-      </div>
+      <PlanCards d={d} current={current} action={action} />
+    </>
+  );
+}
+
+export function PlanCards({ d, current, action }: { d: Dict; current: Plan; action?: (plan: Plan) => ReactNode }) {
+  return (
+    <div className="plans" style={{ marginTop: 0 }}>
+      {(['free', 'pro', 'business'] as Plan[]).map((p) => (
+        <section key={p} className={p === current ? 'card plan plan-on' : 'card plan'} data-testid={`plan-${p}`}>
+          <div className="row between">
+            <h2>{d.pricing[p].name}</h2>
+            {p === current && <span className="badge badge-paid">{d.pricing.current}</span>}
+          </div>
+          <p className="price">
+            {p === 'free' ? '0원' : formatWon(PRICES[p])} {p !== 'free' && <small>{d.pricing.perPass}</small>}
+          </p>
+          <ul>
+            {d.pricing[p].features.map((f) => (
+              <li key={f}>{f}</li>
+            ))}
+          </ul>
+          {action?.(p)}
+        </section>
+      ))}
     </div>
   );
 }

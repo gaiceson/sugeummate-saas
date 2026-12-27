@@ -1,4 +1,4 @@
-import { Checkout, PaymentReturn, Recheck, type TierOption } from '@/components/Billing';
+import { Checkout, PaymentReturn, PlanCards, Recheck, type TierOption } from '@/components/Billing';
 import { ErrorText, Flash, param, type SearchParams } from '@/components/Flash';
 import { BusinessInfo, LegalLinks } from '@/components/SiteChrome';
 import { requireAuth } from '@/lib/auth/current';
@@ -7,7 +7,7 @@ import { kstDateTime } from '@/lib/dates';
 import { getDb } from '@/lib/db';
 import { billingMode, easyPayProviders } from '@/lib/env';
 import { getI18n } from '@/lib/i18n/server';
-import { effectivePlan, PRICES, type Plan, type Tier } from '@/lib/plans';
+import { effectivePlan, PRICES, type Tier } from '@/lib/plans';
 import { formatWon } from '@/lib/tax';
 
 export default async function BillingPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
@@ -21,6 +21,8 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const payments = owner ? listPayments(getDb(), workspace.id) : [];
   const returned = owner && mode !== 'off' ? param(params, 'paymentId') : '';
   const failed = returned && param(params, 'code') ? param(params, 'message').slice(0, 200) || t.canceled : '';
+  // Back from a mobile payment: confirm it first, with nothing to pay twice meanwhile.
+  const confirming = returned !== '' && !failed;
   const options = (['pro', 'business'] as Tier[]).map((tier): TierOption => ({ tier, name: TIER_NAME[tier], price: formatWon(PRICES[tier]), action: plan === tier ? 'extend' : plan === 'business' ? 'blocked' : 'buy' }));
 
   return (
@@ -42,38 +44,25 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         </dl>
       </section>
 
-      <div className="plans" style={{ marginTop: 0 }}>
-        {(['free', 'pro', 'business'] as Plan[]).map((p) => (
-          <section key={p} className={p === plan ? 'card plan plan-on' : 'card plan'}>
-            <div className="row between">
-              <h2>{d.pricing[p].name}</h2>
-              {p === plan && <span className="badge badge-paid">{d.pricing.current}</span>}
-            </div>
-            <p className="price">
-              {p === 'free' ? '0원' : formatWon(PRICES[p])} {p !== 'free' && <small>{d.pricing.perPass}</small>}
-            </p>
-            <ul>
-              {d.pricing[p].features.map((f) => (
-                <li key={f}>{f}</li>
-              ))}
-            </ul>
-          </section>
-        ))}
-      </div>
+      {!owner ? (
+        <p className="notice">{t.ownerOnly}</p>
+      ) : mode === 'off' ? (
+        <p className="notice" data-testid="billing-off">
+          {t.off}
+        </p>
+      ) : (
+        mode === 'mock' && <p className="notice">{t.mock}</p>
+      )}
+      {owner && mode !== 'off' && !confirming ? (
+        <Checkout d={d} current={plan} options={options} easyPay={easyPayProviders()} email={user.email} />
+      ) : (
+        <>
+          {confirming && <PaymentReturn d={d} paymentId={returned} />}
+          <PlanCards d={d} current={plan} />
+        </>
+      )}
 
-      <section className="card stack">
-        {!owner ? (
-          <p>{t.ownerOnly}</p>
-        ) : mode === 'off' ? (
-          <p className="notice" data-testid="billing-off">
-            {t.off}
-          </p>
-        ) : (
-          <>
-            {mode === 'mock' && <p className="notice">{t.mock}</p>}
-            {returned && !failed ? <PaymentReturn d={d} paymentId={returned} /> : <Checkout d={d} options={options} easyPay={easyPayProviders()} email={user.email} />}
-          </>
-        )}
+      <section className="card">
         <div className="small soft stack-s">
           <p>{t.passNote}</p>
           <p>{t.convertNote}</p>
@@ -109,7 +98,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
                       <td>
                         <span className={`badge badge-${p.status}`}>{t.status[p.status]}</span>
                       </td>
-                      <td className="small soft">{p.payment_id}</td>
+                      <td className="num small soft">{p.payment_id}</td>
                       <td>{mode !== 'off' && (p.status === 'pending' || p.status === 'failed') && <Recheck d={d} paymentId={p.payment_id} />}</td>
                     </tr>
                   ))}

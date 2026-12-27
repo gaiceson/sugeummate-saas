@@ -182,6 +182,7 @@ test('Free 한도에 도달하면 막히고, Pro 결제 후 CSV와 첨부를 쓸
   await expect(page.getByTestId('flash-ok')).toContainText('이용권이 적용');
   await expect(page.getByTestId('current-plan')).toHaveText('Pro');
   await expect(page.getByTestId('plan-badge')).toHaveText('Pro');
+  await expect(page.getByTestId('pay-pro')).toHaveText('Pro 29,000원 30일 연장하기');
   await expect(page.getByTestId('payments')).toContainText('결제완료');
   await createInvoice(page, '거래처6');
 
@@ -205,6 +206,7 @@ test('Business는 팀원을 초대할 수 있다', async ({ page, browser }) => 
   await page.goto('/dashboard/billing');
   await page.getByTestId('pay-business').click();
   await expect(page.getByTestId('current-plan')).toHaveText('Business');
+  await expect(page.getByTestId('pay-pro')).toBeDisabled();
   await page.goto('/dashboard/team');
   await page.getByLabel('이메일').fill(`mate-${Date.now()}-${randomInt(1e9)}@example.com`);
   await page.getByRole('button', { name: '초대 링크 만들기' }).click();
@@ -215,6 +217,8 @@ test('Business는 팀원을 초대할 수 있다', async ({ page, browser }) => 
   await expect(mate.getByTestId('workspace-name')).toHaveText('한결디자인');
   await mate.goto('/dashboard/billing');
   await expect(mate.getByText('결제는 대표 계정만')).toBeVisible();
+  await expect(mate.getByTestId('plan-pro')).toBeVisible();
+  await expect(mate.getByTestId('pay-pro')).toHaveCount(0);
 });
 
 test('크론, 웹훅, 결제 API는 인증 없이 쓸 수 없다', async ({ request }) => {
@@ -336,6 +340,7 @@ test('초대 링크에서 간편 로그인으로 팀에 참여한다', async ({ 
   await page.goto('/dashboard/billing');
   await page.getByTestId('pay-business').click();
   await expect(page.getByTestId('current-plan')).toHaveText('Business');
+  await expect(page.getByTestId('pay-pro')).toBeDisabled();
   await page.goto('/dashboard/team');
   const email = newEmail();
   await page.getByLabel('이메일').fill(email);
@@ -444,4 +449,44 @@ test('미리 받아 둔 화면이 없어도 탭 표시와 로딩 바가 바로 �
   await expect(page.locator('.nav-progress')).toBeVisible({ timeout: 500 });
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('사업장 설정');
   await expect(page.locator('.nav-progress')).toHaveCount(0);
+});
+
+test('요금제 카드를 누르면 고른 결제 수단으로 결제창이 한 번만 열린다', async ({ page }) => {
+  await start(page, { bank: false });
+  await page.setViewportSize({ width: 375, height: 740 });
+  // A real order and a stand-in for the PortOne window, which records the request and is then cancelled.
+  const orders: string[] = [];
+  await page.route('**/api/billing/portone/prepare', async (route) => {
+    const { tier } = route.request().postDataJSON() as { tier: string };
+    orders.push(tier);
+    await route.fulfill({ json: { mode: 'portone_v2', storeId: 'store-e2e', channelKey: 'channel-key-e2e', paymentId: 'sugeum_e2e', orderName: tier, totalAmount: tier === 'pro' ? 29000 : 49000, redirectUrl: page.url() } });
+  });
+  await page.route('https://cdn.portone.io/**', (route) =>
+    route.fulfill({
+      contentType: 'text/javascript',
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      body: `window.asked = []; window.PortOne = { requestPayment: async (r) => { window.asked.push([r.payMethod, r.totalAmount]); return { code: 'USER_CANCEL', message: '결제를 취소했습니다' }; } };`,
+    }),
+  );
+  const asked = () => page.evaluate(() => (window as unknown as { asked: unknown[] }).asked);
+
+  await page.goto('/dashboard/billing');
+  for (const id of ['pay-pro', 'pay-business']) expect((await page.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await expect(page.getByTestId('pay-pro')).toHaveText('Pro 29,000원 결제하기');
+  await expect(page.getByTestId('pay-business')).toHaveText('Business 49,000원 결제하기');
+
+  await page.getByTestId('plan-free').click();
+  expect(orders).toEqual([]);
+
+  await page.getByText('계좌이체').click();
+  await page.getByTestId('plan-business').click({ position: { x: 60, y: 30 } });
+  await expect(page.getByTestId('plan-business').getByRole('alert')).toHaveText('결제를 취소했습니다');
+  expect(await asked()).toEqual([['TRANSFER', 49000]]);
+
+  await page.getByText('신용·체크카드').click();
+  await page.getByTestId('pay-pro').click();
+  await expect(page.getByTestId('plan-pro').getByRole('alert')).toBeVisible();
+  await expect(page.getByTestId('plan-business').getByRole('alert')).toHaveCount(0);
+  expect(await asked()).toEqual([['TRANSFER', 49000], ['CARD', 29000]]);
+  expect(orders).toEqual(['business', 'pro']);
 });
