@@ -34,6 +34,11 @@ async function createInvoice(page: Page, client = '오름커머스', opts: { mod
   return page.getByTestId('portal-link').inputValue();
 }
 
+async function buy(page: Page, plan: 'Pro' | 'Business'): Promise<void> {
+  await page.getByRole('radio', { name: plan }).check();
+  await page.getByTestId('pay').click();
+}
+
 /** The client: another browser without the seller's cookies. */
 async function openAsClient(browser: Browser, link: string, address = ip()): Promise<Page> {
   const page = await (await browser.newContext({ extraHTTPHeaders: { 'CF-Connecting-IP': address }, permissions: ['clipboard-read', 'clipboard-write'] })).newPage();
@@ -178,11 +183,11 @@ test('Free 한도에 도달하면 막히고, Pro 결제 후 CSV와 첨부를 쓸
   await expect(page.getByTestId('limit-notice')).toBeVisible();
 
   await page.goto('/dashboard/billing');
-  await page.getByTestId('pay-pro').click();
+  await buy(page, 'Pro');
   await expect(page.getByTestId('flash-ok')).toContainText('이용권이 적용');
   await expect(page.getByTestId('current-plan')).toHaveText('Pro');
   await expect(page.getByTestId('plan-badge')).toHaveText('Pro');
-  await expect(page.getByTestId('pay-pro')).toHaveText('Pro 29,000원 30일 연장하기');
+  await expect(page.getByTestId('pay')).toHaveText('Pro 29,000원 30일 연장하기');
   await expect(page.getByTestId('payments')).toContainText('결제완료');
   await createInvoice(page, '거래처6');
 
@@ -204,9 +209,10 @@ test('Business는 팀원을 초대할 수 있다', async ({ page, browser }) => 
   await page.goto('/dashboard/team');
   await expect(page.getByTestId('team-locked')).toBeVisible();
   await page.goto('/dashboard/billing');
-  await page.getByTestId('pay-business').click();
+  await buy(page, 'Business');
   await expect(page.getByTestId('current-plan')).toHaveText('Business');
-  await expect(page.getByTestId('pay-pro')).toBeDisabled();
+  await expect(page.getByRole('radio', { name: 'Pro' })).toBeDisabled();
+  await expect(page.getByTestId('pay')).toHaveText(/^Business 49,000원/);
   await page.goto('/dashboard/team');
   await page.getByLabel('이메일').fill(`mate-${Date.now()}-${randomInt(1e9)}@example.com`);
   await page.getByRole('button', { name: '초대 링크 만들기' }).click();
@@ -218,7 +224,7 @@ test('Business는 팀원을 초대할 수 있다', async ({ page, browser }) => 
   await mate.goto('/dashboard/billing');
   await expect(mate.getByText('결제는 대표 계정만')).toBeVisible();
   await expect(mate.getByTestId('plan-pro')).toBeVisible();
-  await expect(mate.getByTestId('pay-pro')).toHaveCount(0);
+  await expect(mate.getByTestId('pay')).toHaveCount(0);
 });
 
 test('크론, 웹훅, 결제 API는 인증 없이 쓸 수 없다', async ({ request }) => {
@@ -275,10 +281,10 @@ test('모바일 결제에서 돌아오면 확인하는 동안 다시 결제할 �
   });
   await page.goto('/dashboard/billing?paymentId=sugeum_unknown');
   await expect(page.getByTestId('flash-ok')).toBeVisible();
-  await expect(page.getByTestId('pay-pro')).toHaveCount(0);
+  await expect(page.getByTestId('pay')).toHaveCount(0);
   release();
   await expect(page.getByTestId('flash-error')).toBeVisible();
-  await expect(page.getByTestId('pay-pro')).toBeEnabled();
+  await expect(page.getByTestId('pay')).toBeEnabled();
 });
 
 test('발행한 청구서의 거래처를 바꾸면 이전 링크가 닫힌다', async ({ page, browser }) => {
@@ -338,9 +344,10 @@ test('간편 로그인을 취소하거나 이메일이 인증되지 않았으면
 test('초대 링크에서 간편 로그인으로 팀에 참여한다', async ({ page, browser }) => {
   await start(page, { bank: false });
   await page.goto('/dashboard/billing');
-  await page.getByTestId('pay-business').click();
+  await buy(page, 'Business');
   await expect(page.getByTestId('current-plan')).toHaveText('Business');
-  await expect(page.getByTestId('pay-pro')).toBeDisabled();
+  await expect(page.getByRole('radio', { name: 'Pro' })).toBeDisabled();
+  await expect(page.getByTestId('pay')).toHaveText(/^Business 49,000원/);
   await page.goto('/dashboard/team');
   const email = newEmail();
   await page.getByLabel('이메일').fill(email);
@@ -451,7 +458,7 @@ test('미리 받아 둔 화면이 없어도 탭 표시와 로딩 바가 바로 �
   await expect(page.locator('.nav-progress')).toHaveCount(0);
 });
 
-test('요금제 카드를 누르면 고른 결제 수단으로 결제창이 한 번만 열린다', async ({ page }) => {
+test('요금제 카드는 선택만 되고, 아래 결제 버튼을 눌러야 결제창이 한 번 열린다', async ({ page }) => {
   await start(page, { bank: false });
   await page.setViewportSize({ width: 375, height: 740 });
   // A real order and a stand-in for the PortOne window, which records the request and is then cancelled.
@@ -469,24 +476,31 @@ test('요금제 카드를 누르면 고른 결제 수단으로 결제창이 한 
     }),
   );
   const asked = () => page.evaluate(() => (window as unknown as { asked: unknown[] }).asked);
+  const [pay, pro, business] = [page.getByTestId('pay'), page.getByTestId('plan-pro'), page.getByTestId('plan-business')];
 
   await page.goto('/dashboard/billing');
-  for (const id of ['pay-pro', 'pay-business']) expect((await page.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  await expect(page.getByTestId('pay-pro')).toHaveText('Pro 29,000원 결제하기');
-  await expect(page.getByTestId('pay-business')).toHaveText('Business 49,000원 결제하기');
+  await expect(pro).toContainText('선택됨');
+  await expect(pay).toHaveText('Pro 29,000원 결제하기');
+  expect((await pay.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
+  // Anywhere on a card, including its bottom edge, only selects.
+  for (const [card, at] of [[business, 'top'], [pro, 'bottom'], [business, 'bottom']] as const) {
+    const box = (await card.boundingBox())!;
+    await card.click({ position: { x: box.width / 2, y: at === 'top' ? 30 : box.height - 20 } });
+    await expect(card).toContainText('선택됨');
+    await expect(card).toHaveCSS('border-top-color', 'rgb(15, 118, 110)');
+  }
+  await expect(pro).not.toContainText('선택됨');
   await page.getByTestId('plan-free').click();
+  await expect(business).toContainText('선택됨');
+  await expect(page.getByTestId('chosen')).toHaveText('Business · 49,000원 / 30일');
+  await page.getByText('계좌이체').click();
+  await page.waitForTimeout(300);
   expect(orders).toEqual([]);
 
-  await page.getByText('계좌이체').click();
-  await page.getByTestId('plan-business').click({ position: { x: 60, y: 30 } });
-  await expect(page.getByTestId('plan-business').getByRole('alert')).toHaveText('결제를 취소했습니다');
+  await expect(pay).toHaveText('Business 49,000원 결제하기');
+  await pay.click();
+  await expect(page.getByTestId('checkout').getByRole('alert')).toHaveText('결제를 취소했습니다');
+  expect(orders).toEqual(['business']);
   expect(await asked()).toEqual([['TRANSFER', 49000]]);
-
-  await page.getByText('신용·체크카드').click();
-  await page.getByTestId('pay-pro').click();
-  await expect(page.getByTestId('plan-pro').getByRole('alert')).toBeVisible();
-  await expect(page.getByTestId('plan-business').getByRole('alert')).toHaveCount(0);
-  expect(await asked()).toEqual([['TRANSFER', 49000], ['CARD', 29000]]);
-  expect(orders).toEqual(['business', 'pro']);
 });

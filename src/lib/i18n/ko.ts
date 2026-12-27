@@ -78,7 +78,7 @@ export const ko = {
     title: '이용권·결제', now: '현재 요금제', expires: '만료일', noExpiry: '기간 제한 없음', passNote: '30일 이용권은 한 번만 결제되며 자동으로 연장되지 않습니다. 남은 기간이 있을 때 같은 이용권을 결제하면 30일이 더해집니다.',
     convertNote: 'Pro 이용 중에 Business를 결제하면 남은 Pro 기간은 이용권 가격 비율(29:49)로 환산해 Business 기간에 더합니다.', method: '결제 수단', CARD: '신용·체크카드', TRANSFER: '계좌이체', KAKAOPAY: '카카오페이', NAVERPAY: '네이버페이', TOSSPAY: '토스페이', PAYCO: '페이코', SAMSUNGPAY: '삼성페이',
     buy: '결제하기', extend: '30일 연장하기', processing: '처리하고 있습니다', confirming: '결제를 확인하고 있습니다', mock: '테스트 모드입니다. 실제로 결제되지 않습니다.', off: '지금은 결제를 이용할 수 없습니다. 잠시 후 다시 시도하거나 고객센터로 문의하세요.', agree: '결제하면 이용약관과 환불규정에 동의하게 됩니다.', canceled: '결제가 완료되지 않았습니다.',
-    history: '결제 내역', date: '주문일', product: '이용권', amount: '금액', state: '상태', orderNo: '주문번호', recheck: '결제 확인', ownerOnly: '결제는 대표 계정만 할 수 있습니다.', higherActive: 'Business 이용 중', empty: '결제 내역이 없습니다.',
+    history: '결제 내역', date: '주문일', product: '이용권', amount: '금액', state: '상태', orderNo: '주문번호', recheck: '결제 확인', ownerOnly: '결제는 대표 계정만 할 수 있습니다.', chosen: '선택한 요금제', selected: '선택됨', empty: '결제 내역이 없습니다.',
     status: { pending: '결제 전', paid: '결제완료', failed: '실패', mismatch: '확인 필요', refunded: '취소·환불' },
   },
   legal: { updated: '시행일', business: '사업자 정보', koreanOnly: '' },
