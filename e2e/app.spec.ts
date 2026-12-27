@@ -164,7 +164,10 @@ test('링크를 교체하면 예전 링크가 닫히고, 다른 사업장은 청
   const client = await openAsClient(browser, link);
   await expect(client.getByRole('heading')).toHaveText('열 수 없는 링크입니다');
   await start(client, { bank: false });
-  expect((await client.goto(detail))!.status()).toBe(404);
+  // The skeleton goes out first, so the status is already 200: what matters is that nothing of the invoice is sent.
+  const body = await (await client.goto(detail))!.text();
+  await expect(client.getByRole('heading', { level: 1 })).toHaveText('페이지를 찾을 수 없습니다');
+  for (const secret of ['오름커머스', 'SM-0001', link.split('/p/')[1]!]) expect(body).not.toContain(secret);
 });
 
 test('Free 한도에 도달하면 막히고, Pro 결제 후 CSV와 첨부를 쓸 수 있다', async ({ page, browser }) => {
@@ -401,4 +404,44 @@ test('이메일로 만든 계정은 비밀번호를 한 번 확인해야 간편 
   await consent(page, email);
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.getByTestId('workspace-name')).toHaveText('먼저 만든 사업장');
+});
+
+/** Holds back page data on tab changes; what was prefetched is still there at once. */
+async function slowPages(page: Page, prefetch: 'keep' | 'drop') {
+  await page.route(
+    (url) => url.pathname.startsWith('/dashboard'),
+    async (route) => {
+      const h = route.request().headers();
+      if (!h['rsc']) return route.fallback();
+      if (h['next-router-prefetch']) return prefetch === 'keep' ? route.fallback() : route.abort();
+      await new Promise((r) => setTimeout(r, 2500));
+      return route.fallback();
+    },
+  );
+}
+
+test('탭을 누르면 서버 응답 전에 뼈대 화면과 새 탭 표시가 먼저 나온다', async ({ page }) => {
+  await start(page);
+  await slowPages(page, 'keep');
+  await page.goto('/dashboard');
+  await page.waitForLoadState('networkidle');
+  const tab = page.locator('.menu').getByRole('link', { name: '팀', exact: true });
+  await tab.click();
+  await expect(page.locator('.skeleton')).toBeVisible({ timeout: 1000 });
+  await expect(tab).toHaveAttribute('aria-current', 'page', { timeout: 500 });
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('팀');
+  await expect(page.locator('.skeleton')).toHaveCount(0);
+});
+
+test('미리 받아 둔 화면이 없어도 탭 표시와 로딩 바가 바로 바뀐다', async ({ page }) => {
+  await start(page);
+  await slowPages(page, 'drop');
+  await page.goto('/dashboard');
+  const tab = page.locator('.menu').getByRole('link', { name: '사업장 설정' });
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-current', 'page', { timeout: 1000 });
+  await expect(page.locator('.menu [aria-current]')).toHaveCount(1);
+  await expect(page.locator('.nav-progress')).toBeVisible({ timeout: 500 });
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('사업장 설정');
+  await expect(page.locator('.nav-progress')).toHaveCount(0);
 });
