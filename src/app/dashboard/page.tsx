@@ -154,9 +154,15 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                       <StatusBadge d={d} status={i.status} dueDate={i.due_date} today={today} />
                     </td>
                     <td className="num right">{formatWon(i.total_amount)}</td>
-                    <td className="num">{i.issue_date}</td>
-                    <td className="num">{i.due_date}</td>
-                    <td className="num right">{i.view_count}</td>
+                    <td className="num" data-label={t.issue}>
+                      {i.issue_date}
+                    </td>
+                    <td className="num" data-label={t.due}>
+                      {i.due_date}
+                    </td>
+                    <td className="num right" data-label={t.views}>
+                      {i.view_count}
+                    </td>
                   </tr>
                 ))}
               </tbody>

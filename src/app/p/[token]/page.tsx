@@ -54,17 +54,24 @@ export default async function PortalPage({ params, searchParams }: { params: Pro
         </header>
         <Flash d={d} params={query} />
 
-        <section className={late ? 'due due-late' : 'due'}>
-          <p>
+        <section className="card due">
+          <p className="soft">
             {inv.client_name} {t.to}
           </p>
-          <p style={{ marginTop: 14 }}>{t.total}</p>
+          <p className="due-label">{t.total}</p>
           <p className="amount" data-testid="portal-total">
             {formatWon(inv.total_amount)}
           </p>
-          <p style={{ marginTop: 8 }}>
-            {t.due} {locale === 'ko' ? koreanDate(inv.due_date) : inv.due_date}
-            {late > 0 && ` (${late}${t.late})`}
+          <p className="row">
+            <span>
+              {t.due} {locale === 'ko' ? koreanDate(inv.due_date) : inv.due_date}
+            </span>
+            {late > 0 && (
+              <span className="badge badge-overdue">
+                {late}
+                {t.late}
+              </span>
+            )}
           </p>
         </section>
 

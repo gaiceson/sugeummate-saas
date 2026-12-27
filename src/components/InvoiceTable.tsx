@@ -9,7 +9,7 @@ export function InvoiceTable({ d, invoice, items }: { d: Dict; invoice: InvoiceR
   return (
     <div className="stack">
       <div className="table-wrap">
-        <table>
+        <table className="lines">
           <thead>
             <tr>
               <th>{t.itemName}</th>

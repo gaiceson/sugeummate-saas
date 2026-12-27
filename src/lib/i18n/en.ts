@@ -10,7 +10,7 @@ export const en: Dict = {
     cta: 'Start free',
     ctaSub: 'See pricing',
     note: 'Free for up to 5 invoices, and we never ask for a card.',
-    book: { title: 'December ledger', asOf: 'Example, as of 15 December', date: 'Due', client: 'Client', amount: 'Amount (KRW)', state: 'Status', total: 'Still to collect', rows: [['12.05', 'Hanbit Studio', '3300000', 'Paid'], ['12.12', 'Seorin Trading', '2200000', 'Overdue D+3'], ['12.16', 'Oreum Commerce', '1650000', 'Reported'], ['12.19', 'Daon Planning', '967000', 'Viewed']], sum: '4817000' },
+    preview: { title: 'Receivables', asOf: 'Example, as of 15 December', kpis: [['Unpaid', '₩4,817,000'], ['Overdue', '₩2,200,000'], ['Paid this month', '₩3,300,000']], recent: 'Recent invoices', due: 'Due', rows: [['12.05', 'Hanbit Studio', '₩3,300,000', 'Paid'], ['12.12', 'Seorin Trading', '₩2,200,000', 'Overdue D+3'], ['12.16', 'Oreum Commerce', '₩1,650,000', 'Reported'], ['12.19', 'Daon Planning', '₩967,000', 'Viewed']] },
     featuresTitle: 'The record of one ₩2,200,000 invoice to Seorin Trading',
     featuresSub: 'This is what SugeumMate does after you send a single invoice.',
     features: [

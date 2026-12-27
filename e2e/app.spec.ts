@@ -55,7 +55,7 @@ test('첫 화면은 한국어이고, 헤더 버튼 글자가 보이며, 영어�
   await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
   const button = page.locator('.nav a.btn');
   await expect(button).toHaveCSS('color', 'rgb(255, 255, 255)');
-  await expect(button).toHaveCSS('background-color', 'rgb(11, 107, 79)');
+  await expect(button).toHaveCSS('background-color', 'rgb(15, 118, 110)');
   await page.getByRole('link', { name: 'EN' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('until it is paid');
 });

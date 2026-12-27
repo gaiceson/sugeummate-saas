@@ -7,10 +7,10 @@ import { LangToggle } from './LangToggle';
 export function Logo({ href = '/' }: { href?: string }) {
   return (
     <Link href={href} className="logo">
-      {/* 도장에 새긴 ‘수’ */}
       <svg className="logo-mark" viewBox="0 0 26 26" aria-hidden="true">
-        <rect width="26" height="26" rx="3" />
-        <path d="M13 4.5C12.5 8.5 10 11 6 12.5M13 4.5c.5 4 3 6.5 7 8M4.5 16h17M13 16v6" />
+        <rect width="26" height="26" rx="8" />
+        <path d="M13 6.5A6.5 6.5 0 1 0 19.5 13" />
+        <circle cx="18.6" cy="7.4" r="2.1" />
       </svg>
       수금메이트
     </Link>
