@@ -78,6 +78,13 @@ describe('결제 확인', () => {
     expect(ws().plan).toBe('free');
     expect(listPayments(db, a.workspace.id)[0]!.status).toBe('mismatch');
   });
+  it('결제 내역에서 실패한 시도를 빼도 저장은 남고, 실패가 많아도 결제완료 내역이 밀려나지 않는다', async () => {
+    const paid = await buy();
+    for (let i = 1; i <= 31; i++) settle(db, order('pro', NOW + i).paymentId, { ...payment('x', 29_000), status: 'FAILED' });
+    const pending = order('pro', NOW + 100).paymentId;
+    expect(listPayments(db, a.workspace.id, ['paid', 'pending']).map((p) => p.payment_id)).toEqual([pending, paid]);
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM billing_payments WHERE status = 'failed'`).get()).toEqual({ n: 31 });
+  });
   it('Pro 금액으로 Business를 살 수 없다', async () => {
     const { paymentId } = order('business');
     await expectCode(() => completePayment(db, a, paymentId, { fetchPayment: answer(payment(paymentId, 29_000)) }), 'billing_mismatch');

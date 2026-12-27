@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import Database from 'better-sqlite3';
 import { createHmac, randomInt } from 'node:crypto';
 
 const PDF = { name: '통장사본.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n%e2e') };
@@ -503,4 +504,36 @@ test('요금제 카드는 선택만 되고, 아래 결제 버튼을 눌러야 �
   await expect(page.getByTestId('checkout').getByRole('alert')).toHaveText('결제를 취소했습니다');
   expect(orders).toEqual(['business']);
   expect(await asked()).toEqual([['TRANSFER', 49000]]);
+});
+
+test('결제 내역에 실패한 시도는 나오지 않고, 휴대폰에서도 한 건이 한눈에 보인다', async ({ page }) => {
+  await start(page, { bank: false });
+  await page.setViewportSize({ width: 375, height: 740 });
+  const order = async (tier: string) => {
+    const res = await page.request.post('/api/billing/portone/prepare', { data: { tier }, headers: { 'Sec-Fetch-Site': 'same-origin' } });
+    return ((await res.json()) as { paymentId: string }).paymentId;
+  };
+  const failed = await order('pro');
+  const db = new Database('data/e2e/sugeummate.db');
+  db.pragma('busy_timeout = 5000');
+  expect(db.prepare(`UPDATE billing_payments SET status = 'failed' WHERE payment_id = ?`).run(failed).changes).toBe(1);
+  db.close();
+  await page.goto('/dashboard/billing');
+  await expect(page.getByText('결제 내역이 없습니다.')).toBeVisible();
+  await expect(page.getByText(failed)).toHaveCount(0);
+
+  const pending = await order('business');
+  await buy(page, 'Business');
+  await expect(page.getByTestId('current-plan')).toHaveText('Business');
+  const rows = page.getByTestId('payments').locator('tbody tr');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({ hasText: pending })).toContainText('결제 전');
+  await expect(rows.filter({ hasText: '결제완료' })).toHaveCount(1);
+  await expect(page.getByText(failed)).toHaveCount(0);
+  // Date, pass, amount and status are each on one line and inside the card, without scrolling sideways.
+  for (const cell of await rows.first().locator('td:nth-child(-n+4)').all()) {
+    const box = (await cell.boundingBox())!;
+    expect(box.height).toBeLessThan(34);
+    expect(box.x + box.width).toBeLessThanOrEqual(375 - 32);
+  }
 });

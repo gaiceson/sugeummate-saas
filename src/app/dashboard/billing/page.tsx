@@ -18,7 +18,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const plan = effectivePlan(workspace);
   const mode = billingMode();
   const owner = user.role === 'owner';
-  const payments = owner ? listPayments(getDb(), workspace.id) : [];
+  const payments = owner ? listPayments(getDb(), workspace.id, ['paid', 'pending']) : [];
   const returned = owner && mode !== 'off' ? param(params, 'paymentId') : '';
   const failed = returned && param(params, 'code') ? param(params, 'message').slice(0, 200) || t.canceled : '';
   // Back from a mobile payment: confirm it first, with nothing to pay twice meanwhile.
@@ -78,7 +78,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
             <p className="soft">{t.empty}</p>
           ) : (
             <div className="table-wrap">
-              <table data-testid="payments">
+              <table className="pays" data-testid="payments">
                 <thead>
                   <tr>
                     <th>{t.date}</th>
@@ -99,7 +99,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
                         <span className={`badge badge-${p.status}`}>{t.status[p.status]}</span>
                       </td>
                       <td className="num small soft">{p.payment_id}</td>
-                      <td>{mode !== 'off' && (p.status === 'pending' || p.status === 'failed') && <Recheck d={d} paymentId={p.payment_id} />}</td>
+                      <td>{mode !== 'off' && p.status === 'pending' && <Recheck d={d} paymentId={p.payment_id} />}</td>
                     </tr>
                   ))}
                 </tbody>

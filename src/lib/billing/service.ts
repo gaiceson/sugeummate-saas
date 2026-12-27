@@ -214,6 +214,8 @@ export async function reconcilePayments(db: Db, opts: { fetchPayment?: FetchPaym
   return result;
 }
 
-export function listPayments(db: Db, workspaceId: string): BillingPaymentRow[] {
-  return db.prepare('SELECT * FROM billing_payments WHERE workspace_id = ? ORDER BY created_at DESC, payment_id DESC LIMIT 30').all(workspaceId) as BillingPaymentRow[];
+/** The latest 30 orders. Filtering by status happens before the limit, so failed attempts cannot push real payments out. */
+export function listPayments(db: Db, workspaceId: string, statuses?: BillingPaymentRow['status'][]): BillingPaymentRow[] {
+  const only = statuses ? `AND status IN (${statuses.map(() => '?').join(',')})` : '';
+  return db.prepare(`SELECT * FROM billing_payments WHERE workspace_id = ? ${only} ORDER BY created_at DESC, payment_id DESC LIMIT 30`).all(workspaceId, ...(statuses ?? [])) as BillingPaymentRow[];
 }
