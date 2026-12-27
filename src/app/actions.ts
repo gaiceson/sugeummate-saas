@@ -85,6 +85,7 @@ export async function saveInvoiceAction(_prev: SaveState, form: FormData): Promi
   const actor = await actorOf(ctx);
   const id = field(form, 'id');
   const publish = field(form, 'intent') === 'publish';
+  let relinked = false;
   const res = await attempt(() => {
     let items: unknown;
     try {
@@ -104,17 +105,17 @@ export async function saveInvoiceAction(_prev: SaveState, form: FormData): Promi
       items,
     };
     if (!id) return createInvoice(getDb(), ctx.workspace.id, actor, input, { publish });
-    updateInvoice(getDb(), ctx.workspace.id, actor, id, input, { publish });
+    relinked = updateInvoice(getDb(), ctx.workspace.id, actor, id, input, { publish });
     return id;
   });
   if (!res.ok) return { error: res.code };
-  done(invoicePage(res.value), publish ? 'published' : id ? 'saved' : 'created');
+  done(invoicePage(res.value), relinked ? 'relinked' : publish ? 'published' : id ? 'saved' : 'created');
 }
 
-type InvoiceOp = (db: Db, workspaceId: string, actor: Actor, id: string) => void;
+type InvoiceOp = (db: Db, workspaceId: string, actor: Actor, id: string, now: number, seen: string) => void;
 const INVOICE_OPS: Record<string, [InvoiceOp, FlashKey]> = {
   publish: [publishInvoice, 'published'],
-  reissue: [reissueLink, 'reissued'],
+  reissue: [(db, workspaceId, actor, id) => reissueLink(db, workspaceId, actor, id), 'reissued'],
   paid: [markPaid, 'paid'],
   reopen: [reopenInvoice, 'reopened'],
   reject: [rejectReport, 'rejected'],
@@ -129,7 +130,7 @@ export async function invoiceAction(form: FormData): Promise<void> {
   const name = field(form, 'op');
   const op = Object.hasOwn(INVOICE_OPS, name) ? INVOICE_OPS[name] : undefined;
   if (!op) fail(invoicePage(id), 'invalid_input');
-  const res = await attempt(() => op[0](getDb(), ctx.workspace.id, actor, id));
+  const res = await attempt(() => op[0](getDb(), ctx.workspace.id, actor, id, Date.now(), field(form, 'seen')));
   if (!res.ok) fail(res.code === 'not_found' ? '/dashboard' : invoicePage(id), res.code);
   done(name === 'delete' ? '/dashboard' : invoicePage(id), op[1]);
 }

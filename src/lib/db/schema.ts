@@ -160,7 +160,11 @@ export const MIGRATIONS: Step[] = [
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','failed','mismatch','refunded')),
     note TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
-    granted_at INTEGER
+    granted_at INTEGER,
+    -- Set by a partial refund: the pass counts up to this moment.
+    ended_at INTEGER,
+    -- Where the money came from. Test and mock passes stop counting once those modes are switched off.
+    source TEXT NOT NULL DEFAULT 'live' CHECK (source IN ('live','test','mock','seed'))
   );
   CREATE INDEX billing_payments_workspace ON billing_payments(workspace_id, created_at);
 

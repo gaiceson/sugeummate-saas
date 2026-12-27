@@ -1,6 +1,7 @@
-import { applyPass, PRICES } from '../src/lib/plans';
+import { recomputePlan } from '../src/lib/billing/service';
+import { PRICES } from '../src/lib/plans';
 import { getDb } from '../src/lib/db';
-import { addDays, kstDate } from '../src/lib/dates';
+import { addDays, kstDate, kstDateTime } from '../src/lib/dates';
 import { isPlaceholder } from '../src/lib/env';
 import { getWorkspace, signup } from '../src/lib/services/auth';
 import { createInvoice, markOverdue, markPaid, portalPath, getInvoice, type InvoiceInput } from '../src/lib/services/invoices';
@@ -25,11 +26,20 @@ async function main(): Promise<void> {
     return;
   }
   const { workspaceId } = await signup(db, { email, password, name: '김수금', workspaceName: '한결디자인' }, { force: true });
+  try {
+    fill(workspaceId);
+  } catch (e) {
+    // A half-made demo would make the next run stop at "account exists".
+    db.prepare('DELETE FROM workspaces WHERE id = ?').run(workspaceId);
+    throw e;
+  }
+}
+
+function fill(workspaceId: string): void {
   db.prepare(`UPDATE workspaces SET biz_no = '123-45-67891', ceo_name = '김수금', contact = '02-0000-0000', bank_name = '국민은행', bank_account = '000000-00-000000', bank_holder = '한결디자인(김수금)' WHERE id = ?`).run(workspaceId);
   // 데모용 Pro 이용권. Recorded as an order so that later real payments extend it the normal way.
-  db.prepare(`INSERT INTO billing_payments (payment_id, workspace_id, tier, amount, status, note, created_at, granted_at) VALUES (?, ?, 'pro', ?, 'paid', 'seed', ?, ?)`).run(`sugeum_${workspaceId}_pro_${now}`, workspaceId, PRICES.pro, now, now);
-  const pass = applyPass({ plan: 'free', plan_expires_at: null }, 'pro', now);
-  db.prepare('UPDATE workspaces SET plan = ?, plan_expires_at = ? WHERE id = ?').run(pass.plan, pass.plan_expires_at, workspaceId);
+  db.prepare(`INSERT INTO billing_payments (payment_id, workspace_id, tier, amount, status, source, created_at, granted_at) VALUES (?, ?, 'pro', ?, 'paid', 'seed', ?, ?)`).run(`sugeum_${workspaceId}_pro_${now}`, workspaceId, PRICES.pro, now, now);
+  recomputePlan(db, workspaceId);
 
   const actor = { label: email, ip: '' };
   const make = (daysAgo: number, dueIn: number, input: Partial<InvoiceInput>, publish = true) => {
@@ -46,7 +56,7 @@ async function main(): Promise<void> {
 
   const reported = make(8, 14, { clientName: '오름커머스', contactName: '박서연 대리', items: [{ name: '상세페이지 제작', quantity: '3', unitPrice: '500000' }] });
   view(reported, reported.at + DAY);
-  reportPayment(db, reported.token, { payerName: '오름커머스', paidAt: `${kstDate(now - DAY)}T14:20`, amount: getInvoice(db, workspaceId, reported.id).total_amount }, '203.0.113.10', now - DAY / 2);
+  reportPayment(db, reported.token, { payerName: '오름커머스', paidAt: kstDateTime(now - DAY).replace(' ', 'T'), amount: getInvoice(db, workspaceId, reported.id).total_amount }, '203.0.113.10', now - DAY / 2);
 
   const tax = make(5, 15, { clientName: '다온기획', contactName: '최하준 팀장', taxMode: 'vat_included', items: [{ name: '홍보 영상 편집', quantity: '1', unitPrice: '1650000' }] });
   view(tax, tax.at + DAY);

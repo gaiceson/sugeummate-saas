@@ -15,13 +15,15 @@ import { getAppUrl } from '@/lib/env';
 import { getI18n } from '@/lib/i18n/server';
 import { orNotFound } from '@/lib/page';
 import { suggestKind } from '@/lib/reminders';
-import { getInvoiceDetail, isEditable, markOverdue, portalPath } from '@/lib/services/invoices';
+import { getInvoiceDetail, isEditable, markOverdue, portalPath, taxRef } from '@/lib/services/invoices';
 
-function Op({ id, op, children }: { id: string; op: string; children: ReactNode }) {
+/** `seen`: the payment report or tax request on this page, so a stale page cannot act on a newer one. */
+function Op({ id, op, seen = '', children }: { id: string; op: string; seen?: string; children: ReactNode }) {
   return (
     <form action={invoiceAction}>
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="op" value={op} />
+      <input type="hidden" name="seen" value={seen} />
       {children}
     </form>
   );
@@ -98,10 +100,10 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             <dd>{report.paid_at}</dd>
           </dl>
           <div className="row">
-            <Op id={id} op="paid">
+            <Op id={id} op="paid" seen={report.id}>
               <button className="btn">{t.confirmPaid}</button>
             </Op>
-            <Op id={id} op="reject">
+            <Op id={id} op="reject" seen={report.id}>
               <button className="btn btn-line">{t.reject}</button>
             </Op>
           </div>
@@ -119,7 +121,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             <dt>{t.taxEmail}</dt>
             <dd>{openTax.email}</dd>
           </dl>
-          <Op id={id} op="issued">
+          <Op id={id} op="issued" seen={taxRef(inv, openTax)}>
             <button className="btn">{t.markIssued}</button>
           </Op>
         </section>

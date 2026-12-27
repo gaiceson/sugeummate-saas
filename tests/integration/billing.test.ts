@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '@/lib/db';
 import { findMismatch, portoneFetcher, signWebhook, verifyWebhook, type PortOnePayment } from '@/lib/billing/portone';
-import { buildPaymentId, completePayment, handleWebhook, listPayments, preparePayment, settle } from '@/lib/billing/service';
+import { buildPaymentId, completePayment, handleWebhook, listPayments, preparePayment, reconcilePayments, settle } from '@/lib/billing/service';
 import type { AuthContext } from '@/lib/types';
 import type { Tier } from '@/lib/plans';
 import { context, DAY, expectCode, makeTenant, NOW, payment, testDb } from '../helpers';
@@ -126,6 +126,16 @@ describe('취소와 환불', () => {
     expect(cancel(await buy(), 'PARTIAL_CANCELLED')).toBe('refunded');
     expect(ws().plan).toBe('free');
   });
+  it('부분 환불은 따로 결제한 이용권의 기간을 줄이지 않고, 이어서 전액 취소되면 모두 회수한다', async () => {
+    const first = await buy();
+    await buy('pro', NOW + 5 * DAY);
+    const end = (status: string) => settle(db, first, payment(first, 29_000, { status }), { now: NOW + 20 * DAY });
+    expect(end('PARTIAL_CANCELLED')).toBe('refunded');
+    expect(left()).toBe(50);
+    expect(end('PARTIAL_CANCELLED')).toBe('canceled');
+    expect(end('CANCELLED')).toBe('refunded');
+    expect(left()).toBe(35);
+  });
   it('연장분만 취소하면 원래 기간이 남는다', async () => {
     await buy();
     cancel(await buy('pro', NOW + 1));
@@ -146,6 +156,47 @@ describe('취소와 환불', () => {
   });
 });
 
+describe('결제 대사', () => {
+  const at = (now: number, reply: (id: string) => PortOnePayment | null, env?: Record<string, string>) => reconcilePayments(db, { now, fetchPayment: async (id) => reply(id), ...(env && { env }) });
+  it('웹훅이 오지 않은 환불을 찾아 이용권을 끝낸다', async () => {
+    await buy();
+    expect(await at(NOW + DAY, (id) => payment(id, 29_000, { status: 'CANCELLED' }))).toEqual({ checked: 1, changed: 1, failed: 0 });
+    expect(ws().plan).toBe('free');
+  });
+  it('확인되지 않고 남은 결제를 적용하고, 방금 만든 주문은 건드리지 않는다', async () => {
+    order();
+    expect(await at(NOW + 60_000, (id) => payment(id, 29_000))).toMatchObject({ checked: 0 });
+    expect(await at(NOW + DAY, (id) => payment(id, 29_000))).toMatchObject({ checked: 1, changed: 1 });
+    expect(ws()).toMatchObject({ plan: 'pro', plan_expires_at: NOW + 31 * DAY });
+  });
+  it('부분 환불을 늦게 발견해도 실제 환불 시각으로 계산한다', async () => {
+    const first = await buy();
+    await buy('pro', NOW + 5 * DAY);
+    const cancellations = [{ status: 'FAILED', cancelledAt: new Date(NOW + 10 * DAY).toISOString() }, { status: 'SUCCEEDED', cancelledAt: new Date(NOW + 20 * DAY).toISOString() }];
+    await at(NOW + 21 * DAY, (id) => payment(id, 29_000, id === first ? { status: 'PARTIAL_CANCELLED', cancellations } : {}));
+    expect(left()).toBe(50);
+    expect(await at(NOW + 22 * DAY, (id) => payment(id, 29_000, id === first ? { status: 'CANCELLED' } : {}))).toMatchObject({ changed: 1 });
+    expect(left()).toBe(35);
+  });
+  it('문제없는 결제는 그대로 두고, 조회 실패는 이용권을 건드리지 않는다', async () => {
+    await buy();
+    expect(await at(NOW + DAY, (id) => payment(id, 29_000))).toEqual({ checked: 1, changed: 0, failed: 0 });
+    expect(await at(NOW + DAY, () => { throw new Error('down'); })).toEqual({ checked: 0, changed: 0, failed: 1 });
+    expect(left()).toBe(30);
+  });
+  it('테스트 결제로 받은 이용권은 테스트를 끄면 회수한다', async () => {
+    const base = { BILLING_PROVIDER: 'portone_v2', NEXT_PUBLIC_PORTONE_STORE_ID: 'store-test', NEXT_PUBLIC_PORTONE_CHANNEL_KEY: 'channel-key-test', PORTONE_API_SECRET: 'x', PORTONE_WEBHOOK_SECRET: 'x' };
+    const testing = { ...base, PORTONE_ALLOW_TEST_CHANNEL: 'true' };
+    const { paymentId } = order();
+    const p = payment(paymentId, 29_000, { channel: { type: 'TEST', key: 'channel-key-test' } });
+    expect(settle(db, paymentId, p, { now: NOW, env: testing })).toBe('granted');
+    await at(NOW + DAY, () => p, testing);
+    expect(ws().plan).toBe('pro');
+    await at(NOW + DAY, () => p, base);
+    expect(ws()).toMatchObject({ plan: 'free', plan_expires_at: null });
+  });
+});
+
 describe('웹훅', () => {
   const paid = (paymentId: string, type = 'Transaction.Paid') => ({ type, data: { paymentId } });
   it('같은 이벤트는 한 번만 처리한다', async () => {
@@ -163,8 +214,20 @@ describe('웹훅', () => {
   });
   it('본문이 아니라 조회 결과를 믿는다', async () => {
     const { paymentId } = order();
-    expect(await handleWebhook(db, 'evt_1', paid(paymentId), { fetchPayment: answer(payment(paymentId, 29_000, { status: 'READY' })) })).toBe('not_paid');
+    expect(await handleWebhook(db, 'evt_1', paid(paymentId, 'Transaction.Ready'), { fetchPayment: answer(payment(paymentId, 29_000, { status: 'READY' })) })).toBe('not_paid');
     expect(ws().plan).toBe('free');
+  });
+  it.each([['404', null], ['READY', 'READY']])('결제 완료 이벤트인데 조회가 %s이면 재전송을 받는다', async (_, status) => {
+    const { paymentId } = order();
+    const early = answer(status && payment(paymentId, 29_000, { status }) || null);
+    await expectCode(() => handleWebhook(db, 'evt_1', paid(paymentId), { fetchPayment: early }), 'billing_unavailable');
+    expect(await handleWebhook(db, 'evt_1', paid(paymentId), { fetchPayment: answer(payment(paymentId, 29_000)), now: NOW })).toBe('granted');
+  });
+  it.each(['PAID', 'PARTIAL_CANCELLED'])('전액 취소 이벤트인데 아직 %s로 조회되면 재전송을 받는다', async (status) => {
+    const paymentId = await buy();
+    const event = paid(paymentId, 'Transaction.Cancelled');
+    await expectCode(() => handleWebhook(db, 'evt_1', event, { fetchPayment: answer(payment(paymentId, 29_000, { status })) }), 'billing_unavailable');
+    expect(await handleWebhook(db, 'evt_1', event, { fetchPayment: answer(payment(paymentId, 29_000, { status: 'CANCELLED' })) })).toBe('refunded');
   });
   it('조회에 실패하면 기록하지 않아 다시 처리할 수 있다', async () => {
     const { paymentId } = order();

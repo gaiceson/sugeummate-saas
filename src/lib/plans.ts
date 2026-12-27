@@ -39,17 +39,67 @@ export function limitsFor(w: PlanState, now?: number): PlanLimits {
   return LIMITS_BY_PLAN[effectivePlan(w, now)];
 }
 
+export interface Pass {
+  id: string;
+  tier: Tier;
+  at: number;
+  /** When a partial refund ended it: the time used until then stays used, the rest is taken back. */
+  endedAt: number | null;
+}
+
+/** Business 1일은 Pro 1일보다 비싸므로, Pro 기간을 Business 기간으로 바꿀 때 가격 비율을 곱한다. */
+const PRO_TO_BUSINESS = PRICES.pro / PRICES.business;
+
 /**
- * Adds one 30-day pass at time `at`.
- * Same tier: remaining time + 30 days. Different tier: the result is the higher tier, and the time
- * bought at the lower price is converted by value, so cheap days never become expensive days 1:1.
+ * Works out the plan from the passes a workspace holds, by replaying them in order.
+ * Same tier: remaining time + 30 days, used oldest first. Different tier: the result is the higher tier, the
+ * Business pass is used first, and time bought at the Pro price is converted by value. Every pass keeps its own
+ * remaining time, so ending one never touches time that was paid for with another.
  */
-export function applyPass(state: PlanState, tier: Tier, at: number): { plan: Tier; plan_expires_at: number } {
-  const pass = PASS_DAYS * DAY_MS;
-  const current = effectivePlan(state, at);
-  if (current === 'free') return { plan: tier, plan_expires_at: at + pass };
-  const remaining = state.plan_expires_at! - at;
-  if (current === tier) return { plan: tier, plan_expires_at: at + remaining + pass };
-  const cheap = Math.floor((current === 'pro' ? remaining : pass) * (PRICES.pro / PRICES.business));
-  return { plan: 'business', plan_expires_at: at + cheap + (current === 'pro' ? pass : remaining) };
+export function replayPasses(passes: readonly Pass[]): PlanState {
+  let plan: Plan = 'free';
+  let clock = 0;
+  let left: { id: string; tier: Tier; ms: number }[] = [];
+
+  const advance = (to: number) => {
+    let gone = to - clock;
+    clock = to;
+    for (const s of left) {
+      const used = Math.min(s.ms, gone);
+      s.ms -= used;
+      gone -= used;
+    }
+    left = left.filter((s) => s.ms > 0);
+    if (left.length === 0) plan = 'free';
+  };
+
+  const events = passes
+    .flatMap((p) => [{ p, at: p.at, end: false }, ...(p.endedAt === null ? [] : [{ p, at: p.endedAt, end: true }])])
+    .sort((a, b) => a.at - b.at || Number(a.end) - Number(b.end));
+  for (const { p, at, end } of events) {
+    advance(at);
+    if (end) {
+      const had = left.some((s) => s.id === p.id);
+      left = left.filter((s) => s.id !== p.id);
+      if (left.length === 0) plan = 'free';
+      else if (had && p.tier === 'business' && !left.some((s) => s.tier === 'business')) {
+        // The upgrade is gone: what is left was bought as Pro and becomes Pro time again.
+        plan = 'pro';
+        for (const s of left) s.ms = Math.round(s.ms / PRO_TO_BUSINESS);
+      }
+      continue;
+    }
+    const pass = { id: p.id, tier: p.tier, ms: PASS_DAYS * DAY_MS };
+    if (plan === 'pro' && p.tier === 'business') {
+      for (const s of left) s.ms = Math.floor(s.ms * PRO_TO_BUSINESS);
+      left.unshift(pass);
+    } else {
+      if (plan === 'business' && p.tier === 'pro') pass.ms = Math.floor(pass.ms * PRO_TO_BUSINESS);
+      // 산 순서대로 쓰되, Business 이용권은 환산된 Pro 기간보다 먼저 쓴다.
+      const firstPro = p.tier === 'business' ? left.findIndex((s) => s.tier === 'pro') : -1;
+      left.splice(firstPro < 0 ? left.length : firstPro, 0, pass);
+    }
+    if (plan !== 'business') plan = p.tier;
+  }
+  return left.length === 0 ? { plan: 'free', plan_expires_at: null } : { plan, plan_expires_at: clock + left.reduce((a, s) => a + s.ms, 0) };
 }

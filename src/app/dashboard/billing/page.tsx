@@ -1,5 +1,5 @@
 import { Checkout, PaymentReturn, Recheck, type TierOption } from '@/components/Billing';
-import { Flash, param, type SearchParams } from '@/components/Flash';
+import { ErrorText, Flash, param, type SearchParams } from '@/components/Flash';
 import { BusinessInfo, LegalLinks } from '@/components/SiteChrome';
 import { requireAuth } from '@/lib/auth/current';
 import { listPayments, TIER_NAME } from '@/lib/billing/service';
@@ -19,14 +19,15 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const mode = billingMode();
   const owner = user.role === 'owner';
   const payments = owner ? listPayments(getDb(), workspace.id) : [];
-  const returned = param(params, 'paymentId');
+  const returned = owner && mode !== 'off' ? param(params, 'paymentId') : '';
+  const failed = returned && param(params, 'code') ? param(params, 'message').slice(0, 200) || t.canceled : '';
   const options = (['pro', 'business'] as Tier[]).map((tier): TierOption => ({ tier, name: TIER_NAME[tier], price: formatWon(PRICES[tier]), action: plan === tier ? 'extend' : plan === 'business' ? 'blocked' : 'buy' }));
 
   return (
     <div className="stack">
       <h1>{t.title}</h1>
       <Flash d={d} params={params} />
-      {owner && returned && <PaymentReturn d={d} paymentId={returned} failed={param(params, 'code') ? param(params, 'message').slice(0, 200) || t.canceled : ''} />}
+      {failed && <ErrorText>{failed}</ErrorText>}
 
       <section className="card">
         <dl className="kv">
@@ -70,7 +71,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         ) : (
           <>
             {mode === 'mock' && <p className="notice">{t.mock}</p>}
-            <Checkout d={d} options={options} easyPay={easyPayProviders()} email={user.email} />
+            {returned && !failed ? <PaymentReturn d={d} paymentId={returned} /> : <Checkout d={d} options={options} easyPay={easyPayProviders()} email={user.email} />}
           </>
         )}
         <div className="small soft stack-s">

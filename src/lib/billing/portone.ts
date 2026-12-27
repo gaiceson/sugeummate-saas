@@ -14,9 +14,16 @@ export interface PortOnePayment {
   currency?: string;
   amount?: { total?: number; paid?: number; cancelled?: number };
   channel?: { type?: string; key?: string };
+  cancellations?: { status?: string; cancelledAt?: string }[];
 }
 
 export type FetchPayment = (paymentId: string) => Promise<PortOnePayment | null>;
+
+/** When the first cancellation went through. A refund can be noticed late, but the pass ended when the money went back. */
+export function canceledAt(p: PortOnePayment): number | null {
+  const times = (Array.isArray(p.cancellations) ? p.cancellations : []).filter((c) => c.status === 'SUCCEEDED').map((c) => Date.parse(c.cancelledAt ?? '')).filter(Number.isFinite);
+  return times.length ? Math.min(...times) : null;
+}
 
 /** Null when PortOne does not know the payment; throws `billing_unavailable` when no answer can be had. */
 export function portoneFetcher(env: Env = process.env, http: typeof fetch = fetch): FetchPayment {

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '@/lib/db';
 import { exportCsv } from '@/lib/services/export';
-import { countActive, createInvoice, deleteInvoice, deriveStatus, getInvoice, getInvoiceDetail, getSummary, listInvoices, markOverdue, markPaid, markTaxIssued, publishInvoice, rejectReport, reissueLink, reopenInvoice, updateInvoice } from '@/lib/services/invoices';
+import { countActive, createInvoice, deleteInvoice, deriveStatus, getInvoice, getInvoiceDetail, getSummary, listInvoices, markOverdue, markPaid, markTaxIssued, publishInvoice, rejectReport, reissueLink, reopenInvoice, taxRef, updateInvoice } from '@/lib/services/invoices';
 import { getPortal, isPreviewBot, loadPortalFile, recordView, reportPayment, requestTaxInvoice } from '@/lib/services/portal';
 import { loadFile, removeFile, updateSettings, uploadFile } from '@/lib/services/workspace';
 import { saveFile } from '@/lib/files/storage';
@@ -120,6 +120,71 @@ describe('상태 흐름', () => {
     markPaid(db, ws(), ACTOR, id, NOW);
     reopenInvoice(db, ws(), ACTOR, id, NOW);
     expect(read(db, id)).toMatchObject({ status: 'sent', paid_at: null });
+  });
+});
+
+describe('발행한 뒤의 변경', () => {
+  const report = { payerName: '박서연', paidAt: '2027-03-10T11:00', amount: 1_100_000 };
+  const taxReq = { bizNo: BIZ_NO, company: '오름커머스', email: 'tax@example.com' };
+  const openRequests = (id: string) => getInvoiceDetail(db, ws(), id).taxRequests.filter((r) => r.issued_at === null);
+  it('거래처가 바뀌면 이전 거래처의 링크와 발행 요청이 닫힌다', async () => {
+    const { id, token } = issue(db, a);
+    requestTaxInvoice(db, token, taxReq, '', NOW);
+    expect(updateInvoice(db, ws(), ACTOR, id, input({ memo: '수정' }), { now: NOW })).toBe(false);
+    expect(getPortal(db, token).openTaxRequest).toBe(true);
+    expect(updateInvoice(db, ws(), ACTOR, id, input({ clientName: '다른 회사' }), { now: NOW })).toBe(true);
+    await expectCode(() => getPortal(db, token), 'link_invalid');
+    expect(getPortal(db, tokenOf(db, a, id))).toMatchObject({ openTaxRequest: false, invoice: { client_name: '다른 회사' } });
+  });
+  it('작성중에는 거래처를 바꿔도 링크를 교체하지 않는다', () => {
+    const id = createInvoice(db, ws(), ACTOR, input(), { now: NOW });
+    expect(updateInvoice(db, ws(), ACTOR, id, input({ clientName: '다른 회사' }), { now: NOW })).toBe(false);
+  });
+  it('세금계산서를 발행했으면 거래처·금액·세금 방식은 못 바꾸고 메모와 마감일은 바꾼다', async () => {
+    const { id, token } = issue(db, a);
+    requestTaxInvoice(db, token, taxReq, '', NOW);
+    markTaxIssued(db, ws(), ACTOR, id, NOW);
+    for (const o of [{ clientName: '다른 회사' }, { taxMode: 'withholding' }, { taxInvoice: false }, { items: [{ name: '디자인', quantity: '2', unitPrice: '1' }] }]) {
+      await expectCode(() => updateInvoice(db, ws(), ACTOR, id, input(o), { now: NOW }), 'tax_issued_locked');
+    }
+    updateInvoice(db, ws(), ACTOR, id, input({ memo: '메모', dueDate: '2027-03-25' }), { now: NOW });
+    expect(read(db, id)).toMatchObject({ memo: '메모', due_date: '2027-03-25' });
+  });
+  it('마감일을 청구일보다 앞으로 옮길 수 없지만, 지난 마감일은 그대로 두고 고칠 수 있다', async () => {
+    const { id } = issue(db, a);
+    await expectCode(() => updateInvoice(db, ws(), ACTOR, id, input({ dueDate: '2027-03-09' }), { now: NOW }), 'date_invalid');
+    updateInvoice(db, ws(), ACTOR, id, input({ memo: '늦음' }), { now: NOW + 30 * DAY });
+    expect(read(db, id).status).toBe('overdue');
+  });
+  it('보고 있던 입금 알림이 바뀌었으면 처리하지 않는다', async () => {
+    const { id, token } = issue(db, a);
+    const pending = () => getInvoiceDetail(db, ws(), id).reports.find((r) => r.state === 'pending')!.id;
+    reportPayment(db, token, report, '', NOW);
+    const old = pending();
+    rejectReport(db, ws(), ACTOR, id, NOW, old);
+    reportPayment(db, token, { ...report, payerName: '다른 이름' }, '', NOW);
+    await expectCode(() => markPaid(db, ws(), ACTOR, id, NOW, old), 'invalid_state');
+    await expectCode(() => markPaid(db, ws(), ACTOR, id, NOW, ''), 'invalid_state');
+    await expectCode(() => rejectReport(db, ws(), ACTOR, id, NOW, old), 'invalid_state');
+    markPaid(db, ws(), ACTOR, id, NOW, pending());
+    expect(read(db, id).status).toBe('paid');
+  });
+  it('보고 있던 발행 요청이 바뀌었으면 처리하지 않는다', async () => {
+    const { id, token } = issue(db, a);
+    requestTaxInvoice(db, token, taxReq, '', NOW);
+    await expectCode(() => markTaxIssued(db, ws(), ACTOR, id, NOW, 'old'), 'invalid_state');
+    const seen = taxRef(read(db, id), openRequests(id)[0]!);
+    updateInvoice(db, ws(), ACTOR, id, input({ items: [{ name: '디자인', quantity: '2', unitPrice: '1000000' }] }), { now: NOW });
+    await expectCode(() => markTaxIssued(db, ws(), ACTOR, id, NOW, seen), 'invalid_state');
+    markTaxIssued(db, ws(), ACTOR, id, NOW, taxRef(read(db, id), openRequests(id)[0]!));
+    expect(openRequests(id)).toHaveLength(0);
+  });
+  it('입금완료를 취소하면 거래처의 입금 알림도 확인 전으로 돌아간다', () => {
+    const { id, token } = issue(db, a);
+    reportPayment(db, token, report, '', NOW);
+    markPaid(db, ws(), ACTOR, id, NOW);
+    reopenInvoice(db, ws(), ACTOR, id, NOW + 30 * DAY);
+    expect(read(db, id).status).toBe('payment_reported');
   });
 });
 
@@ -306,6 +371,14 @@ describe('사업장 설정과 파일', () => {
     expect(context(db, a.user.id).workspace.portal_message).toBe('안내');
     await expectCode(() => updateSettings(db, { ...a, user: { ...a.user, role: 'member' } }, ACTOR, settings), 'owner_only');
     await expectCode(() => updateSettings(db, a, ACTOR, { ...settings, bankAccount: '<b>1</b>' }), 'invalid_input');
+  });
+  it('계좌번호에는 숫자가 있어야 하고, 입금을 기다리는 동안에는 계좌를 비울 수 없다', async () => {
+    await expectCode(() => updateSettings(db, a, ACTOR, { ...settings, bankAccount: '---' }), 'invalid_input');
+    const { id } = issue(db, a);
+    await expectCode(() => updateSettings(db, a, ACTOR, { ...settings, bankHolder: '' }), 'bank_in_use');
+    markPaid(db, ws(), ACTOR, id, NOW);
+    updateSettings(db, a, ACTOR, { ...settings, bankAccount: '' });
+    await expectCode(() => reopenInvoice(db, ws(), ACTOR, id, NOW), 'bank_required');
   });
   it('첨부는 Pro, 로고는 Business부터다', async () => {
     await expectCode(() => uploadFile(db, a, ACTOR, 'bankbook', { name: 'a.pdf', bytes: PDF }), 'plan_required');

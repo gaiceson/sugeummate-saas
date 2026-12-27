@@ -3,7 +3,7 @@
 import { useActionState, useRef, useState } from 'react';
 import { saveInvoiceAction } from '@/app/actions';
 import type { Dict } from '@/lib/i18n';
-import { calcTax, formatWon, lineAmount, parseQuantity, parseWon, TAX_MODES, type TaxMode } from '@/lib/tax';
+import { calcTax, formatWon, lineAmount, parseQuantity, parseWon, sumAmounts, TAX_MODES, type TaxMode } from '@/lib/tax';
 import { ErrorText } from './Flash';
 
 interface Line {
@@ -43,7 +43,8 @@ export function InvoiceForm({ initial, d, minDate }: { initial: InvoiceFormValue
     const [q, p] = [parseQuantity(l.quantity), parseWon(l.unitPrice)];
     return q === null || p === null ? 0 : lineAmount(q, p);
   };
-  const tax = calcTax(Math.max(0, lines.reduce((a, l) => a + amountOf(l), 0)), v.taxMode);
+  const sum = sumAmounts(lines.map(amountOf));
+  const tax = calcTax(sum ?? 0, v.taxMode);
   const withholding = v.taxMode === 'withholding';
 
   return (
@@ -167,6 +168,7 @@ export function InvoiceForm({ initial, d, minDate }: { initial: InvoiceFormValue
               {formatWon(tax.total)}
             </dd>
           </dl>
+          {sum === null && <ErrorText>{d.errors.amount_invalid}</ErrorText>}
         </section>
       </div>
 

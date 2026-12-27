@@ -238,3 +238,50 @@ test('좁은 화면에서도 가로로 넘치지 않는다', async ({ page, brow
     }
   }
 });
+
+test('언어를 바꿔도 검색 조건이 남는다', async ({ page }) => {
+  await start(page, { bank: false });
+  await page.goto('/dashboard?status=overdue&from=2026-12-01&ok=saved');
+  await page.getByRole('link', { name: 'EN' }).click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(page).toHaveURL(/\/dashboard\?status=overdue&from=2026-12-01$/);
+});
+
+test('한도를 넘는 금액을 입력해도 화면이 멈추지 않는다', async ({ page }) => {
+  await start(page);
+  await page.goto('/dashboard/invoices/new');
+  await page.getByLabel('수량').fill('100000');
+  await page.getByLabel('단가(원)').fill('99999999999');
+  await expect(page.getByTestId('flash-error')).toContainText('1,000억 원');
+  await page.getByLabel('단가(원)').fill('10');
+  await expect(page.getByTestId('flash-error')).toHaveCount(0);
+  await expect(page.getByTestId('sum-total')).toHaveText('1,100,000원');
+});
+
+test('모바일 결제에서 돌아오면 확인하는 동안 다시 결제할 수 없다', async ({ page }) => {
+  await start(page, { bank: false });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/billing/portone/complete', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/dashboard/billing?paymentId=sugeum_unknown');
+  await expect(page.getByTestId('flash-ok')).toBeVisible();
+  await expect(page.getByTestId('pay-pro')).toHaveCount(0);
+  release();
+  await expect(page.getByTestId('flash-error')).toBeVisible();
+  await expect(page.getByTestId('pay-pro')).toBeEnabled();
+});
+
+test('발행한 청구서의 거래처를 바꾸면 이전 링크가 닫힌다', async ({ page, browser }) => {
+  await start(page);
+  const link = await createInvoice(page, '이전 거래처');
+  await page.getByRole('link', { name: '수정' }).click();
+  await page.getByLabel('거래처명').fill('새 거래처');
+  await page.getByRole('button', { name: '저장' }).click();
+  await expect(page.getByTestId('flash-ok')).toContainText('이전 링크를 닫고');
+  expect(await page.getByTestId('portal-link').inputValue()).not.toBe(link);
+  const old = await openAsClient(browser, link);
+  await expect(old.getByTestId('portal-total')).toHaveCount(0);
+});

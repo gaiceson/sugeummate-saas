@@ -15,24 +15,24 @@ afterEach(() => setDbForTests(undefined));
 
 describe('POST /api/cron/overdue-check', () => {
   const call = (headers: Record<string, string> = {}) => cron(new Request('http://x/', { method: 'POST', headers }));
-  it('비밀 값이 없거나 틀리면 401이다', () => {
-    expect(call().status).toBe(401);
-    expect(call({ authorization: 'Bearer nope' }).status).toBe(401);
+  it('비밀 값이 없거나 틀리면 401이다', async () => {
+    expect((await call()).status).toBe(401);
+    expect((await call({ authorization: 'Bearer nope' })).status).toBe(401);
   });
-  it('CRON_SECRET이 비어 있으면 빈 값으로도 통과하지 못한다', () => {
+  it('CRON_SECRET이 비어 있으면 빈 값으로도 통과하지 못한다', async () => {
     const saved = process.env.CRON_SECRET;
     process.env.CRON_SECRET = '';
-    expect(call({ authorization: 'Bearer ' }).status).toBe(401);
+    expect((await call({ authorization: 'Bearer ' })).status).toBe(401);
     process.env.CRON_SECRET = saved;
   });
   it('만기가 지난 청구서를 연체로 바꾼다', async () => {
     const a = await makeTenant(db);
     const past = Date.now() - 10 * 86_400_000;
     const { id } = issue(db, a, { dueDate: addDays(kstDate(past), 3) }, past);
-    const res = call({ authorization: `Bearer ${process.env.CRON_SECRET}` });
-    expect(await res.json()).toEqual({ ok: true, overdue: 1 });
+    const res = await call({ authorization: `Bearer ${process.env.CRON_SECRET}` });
+    expect(await res.json()).toEqual({ ok: true, overdue: 1, payments: { checked: 0, changed: 0, failed: 0 } });
     expect(read(db, id).status).toBe('overdue');
-    expect(call({ 'x-cron-secret': process.env.CRON_SECRET! }).status).toBe(200);
+    expect((await call({ 'x-cron-secret': process.env.CRON_SECRET! })).status).toBe(200);
   });
 });
 

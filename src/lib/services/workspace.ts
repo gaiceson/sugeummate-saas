@@ -27,23 +27,32 @@ export type SettingsInput = Record<'name' | 'bizNo' | 'ceoName' | 'contact' | 'b
 export function updateSettings(db: Db, ctx: AuthContext, actor: Actor, input: SettingsInput): void {
   requireOwner(ctx);
   const bankAccount = optionalText(input.bankAccount, 40);
-  if (bankAccount && !/^[\d -]+$/.test(bankAccount)) throw new AppError('invalid_input');
+  if (bankAccount && !/^(?=.*\d)[\d -]+$/.test(bankAccount)) throw new AppError('invalid_input');
   const branding = limitsFor(ctx.workspace).branding;
-  db.prepare(
+  const bankName = optionalText(input.bankName, 30);
+  const bankHolder = optionalText(input.bankHolder, 60);
+  const complete = Boolean(bankName && bankAccount && bankHolder);
+  const save = db.prepare(
     `UPDATE workspaces SET name = ?, biz_no = ?, ceo_name = ?, contact = ?, bank_name = ?, bank_account = ?, bank_holder = ?, portal_message = ? WHERE id = ?`,
-  ).run(
+  );
+  const values = [
     requireText(input.name, 100),
     optionalText(input.bizNo, 20) ? normalizeBizNo(input.bizNo) : '',
     optionalText(input.ceoName, 60),
     optionalText(input.contact, 100),
-    optionalText(input.bankName, 30),
+    bankName,
     bankAccount,
-    optionalText(input.bankHolder, 60),
+    bankHolder,
     // 안내 문구는 Business 기능: 다른 요금제에서는 저장돼 있던 값을 그대로 둔다.
     branding ? multilineText(input.portalMessage, 500) : ctx.workspace.portal_message,
     ctx.workspace.id,
-  );
-  logActivity(db, ctx.workspace.id, null, actor, 'settings_updated');
+  ];
+  db.transaction(() => {
+    // 이미 보낸 청구서가 입금 계좌 없이 열리는 일을 막는다.
+    if (!complete && db.prepare('SELECT 1 FROM invoices WHERE workspace_id = ? AND published_at IS NOT NULL AND paid_at IS NULL AND deleted_at IS NULL').get(ctx.workspace.id)) throw new AppError('bank_in_use');
+    save.run(...values);
+    logActivity(db, ctx.workspace.id, null, actor, 'settings_updated');
+  }).immediate();
 }
 
 export function hasBankInfo(w: WorkspaceRow): boolean {
@@ -82,9 +91,8 @@ export function uploadFile(db: Db, ctx: AuthContext, actor: Actor, kind: FileKin
 
 export function removeFile(db: Db, ctx: AuthContext, kind: FileKind): void {
   requireOwner(ctx);
-  const row = listFiles(db, ctx.workspace.id)[kind];
+  const row = db.prepare('DELETE FROM workspace_files WHERE workspace_id = ? AND kind = ? RETURNING storage_key').get(ctx.workspace.id, kind) as { storage_key: string } | undefined;
   if (!row) throw new AppError('not_found');
-  db.prepare('DELETE FROM workspace_files WHERE workspace_id = ? AND kind = ?').run(ctx.workspace.id, kind);
   deleteFile(row.storage_key);
 }
 

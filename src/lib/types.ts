@@ -132,4 +132,6 @@ export interface BillingPaymentRow {
   note: string;
   created_at: number;
   granted_at: number | null;
+  ended_at: number | null;
+  source: 'live' | 'test' | 'mock' | 'seed';
 }

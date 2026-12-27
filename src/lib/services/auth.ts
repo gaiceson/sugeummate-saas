@@ -139,10 +139,13 @@ export function getInvitation(db: Db, token: string, now: number = Date.now()): 
 
 /** Joins the inviting workspace. The address is the invited one, never one supplied by the visitor. */
 export async function acceptInvitation(db: Db, token: string, input: { name: unknown; password: unknown }, now: number = Date.now()): Promise<string> {
+  const started = Date.now();
   const invite = getInvitation(db, token, now);
   if (!invite) throw new AppError('invite_invalid');
   const user = await prepareUser(db, { ...input, email: invite.email });
   return db.transaction(() => {
+    // Hashing takes a while: the invitation and the plan must still be valid when the member is created.
+    if (!getInvitation(db, token, now + Date.now() - started)) throw new AppError('invite_invalid');
     if (db.prepare('DELETE FROM invitations WHERE id = ? AND token_hash = ?').run(invite.id, sha256Hex(token)).changes !== 1) throw new AppError('invite_invalid');
     const id = insertUser(db, invite.workspace.id, 'member', user, now);
     logActivity(db, invite.workspace.id, null, { label: user.email, ip: '' }, 'member_joined', now);

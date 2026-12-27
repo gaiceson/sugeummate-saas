@@ -72,6 +72,14 @@ describe('팀 초대', () => {
     await acceptInvitation(db, token, join);
     await expectCode(() => acceptInvitation(db, token, join), 'invite_invalid');
   });
+  it('비밀번호를 처리하는 사이 이용권이 끝나면 가입되지 않는다', async () => {
+    const owner = await makeTenant(db, { tier: 'business' });
+    const token = createInvitation(db, owner, 'mate@example.com');
+    const joining = acceptInvitation(db, token, join);
+    setPlan(db, owner.workspace.id, 'business', Date.now() - 1);
+    await expectCode(() => joining, 'invite_invalid');
+    expect(listTeam(db, owner.workspace.id).members).toHaveLength(1);
+  });
   it('다시 초대하면 예전 링크는 닫힌다', async () => {
     const owner = await makeTenant(db, { tier: 'business' });
     const first = createInvitation(db, owner, 'mate@example.com');

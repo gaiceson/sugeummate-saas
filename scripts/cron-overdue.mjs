@@ -6,6 +6,6 @@ if (!secret || secret.startsWith('replace-with-')) {
   console.error('CRON_SECRET이 설정되지 않아 실행하지 않았습니다.');
   process.exit(1);
 }
-const res = await fetch(`http://127.0.0.1:${port}/api/cron/overdue-check`, { method: 'POST', headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(60_000) });
+const res = await fetch(`http://127.0.0.1:${port}/api/cron/overdue-check`, { method: 'POST', headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(280_000) });
 console.log(res.status, await res.text());
 if (!res.ok) process.exitCode = 1;

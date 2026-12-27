@@ -1,10 +1,10 @@
 import type { Db } from '../db';
 import { AppError } from '../errors';
-import { billingMode, getAppUrl, secretEnv, type Env } from '../env';
+import { allowTestChannel, billingMode, getAppUrl, secretEnv, type Env } from '../env';
 import { logActivity } from '../activity';
-import { applyPass, effectivePlan, PRICES, type PlanState, type Tier } from '../plans';
+import { DAY_MS, effectivePlan, PRICES, replayPasses, type Pass, type Tier } from '../plans';
 import { getWorkspace, requireOwner } from '../services/auth';
-import { findMismatch, portoneFetcher, type FetchPayment, type PortOnePayment } from './portone';
+import { canceledAt, findMismatch, portoneFetcher, type FetchPayment, type PortOnePayment } from './portone';
 import type { AuthContext, BillingPaymentRow } from '../types';
 
 export const TIER_NAME: Record<Tier, string> = { pro: 'Pro', business: 'Business' };
@@ -70,11 +70,18 @@ export function defaultFetcher(db: Db, env: Env = process.env): FetchPayment {
 
 /**
  * Rebuilds the plan from the passes that are still paid for, in the order they were granted. Granting and
- * refunding share this one calculation, so a refund takes back exactly what its payment had added.
+ * refunding share this one calculation: a full refund takes back everything its payment had added, a partial
+ * one only what was still unused.
  */
-function recomputePlan(db: Db, workspaceId: string): void {
-  const passes = db.prepare(`SELECT tier, granted_at FROM billing_payments WHERE workspace_id = ? AND status = 'paid' ORDER BY granted_at, payment_id`).all(workspaceId) as { tier: Tier; granted_at: number }[];
-  const state = passes.reduce<PlanState>((s, p) => applyPass(s, p.tier, p.granted_at), { plan: 'free', plan_expires_at: null });
+export function recomputePlan(db: Db, workspaceId: string, env: Env = process.env): void {
+  const sources = ['live', 'seed', ...(allowTestChannel(env) ? ['test'] : []), ...(billingMode(env) === 'mock' ? ['mock'] : [])];
+  const passes = db
+    .prepare(
+      `SELECT payment_id AS id, tier, granted_at AS at, ended_at AS endedAt FROM billing_payments
+       WHERE workspace_id = ? AND granted_at IS NOT NULL AND (status = 'paid' OR ended_at IS NOT NULL) AND source IN (${sources.map(() => '?').join(',')}) ORDER BY granted_at, payment_id`,
+    )
+    .all(workspaceId, ...sources) as Pass[];
+  const state = replayPasses(passes);
   db.prepare('UPDATE workspaces SET plan = ?, plan_expires_at = ? WHERE id = ?').run(state.plan, state.plan_expires_at, workspaceId);
 }
 
@@ -99,17 +106,22 @@ export function settle(db: Db, paymentId: string, p: PortOnePayment | null, opts
         console.error(`[sugeummate:billing] payment ${paymentId} refused: unexpected ${mismatch}`);
         return 'mismatch';
       }
-      db.prepare(`UPDATE billing_payments SET status = 'paid', note = '', granted_at = ? WHERE payment_id = ?`).run(now, paymentId);
-      recomputePlan(db, row.workspace_id);
+      const source = billingMode(env) === 'mock' ? 'mock' : p.channel?.type === 'LIVE' ? 'live' : 'test';
+      db.prepare(`UPDATE billing_payments SET status = 'paid', note = '', granted_at = ?, source = ? WHERE payment_id = ?`).run(now, source, paymentId);
+      recomputePlan(db, row.workspace_id, env);
       logActivity(db, row.workspace_id, null, { label: 'portone', ip: '' }, 'pass_granted', now);
       return 'granted';
     }
     // 환불규정: 부분환불은 남은 기간을 정산하는 해지이므로, 전액·부분 취소 모두 해당 이용권을 종료한다.
     if (p?.status === 'CANCELLED' || p?.status === 'PARTIAL_CANCELLED') {
-      const wasPaid = row.status === 'paid';
-      if (row.status !== 'refunded') setStatus('refunded', p.status);
-      if (!wasPaid) return 'canceled';
-      recomputePlan(db, row.workspace_id);
+      const partial = p.status === 'PARTIAL_CANCELLED';
+      // Paid until now, or partially refunded before and now cancelled in full.
+      const changes = row.status === 'paid' || (row.ended_at !== null && !partial);
+      if (row.status !== 'refunded' || changes) setStatus('refunded', p.status);
+      if (!changes) return 'canceled';
+      const endedAt = Math.min(now, Math.max(row.granted_at ?? now, canceledAt(p) ?? now));
+      db.prepare('UPDATE billing_payments SET ended_at = ? WHERE payment_id = ?').run(partial ? endedAt : null, paymentId);
+      recomputePlan(db, row.workspace_id, env);
       logActivity(db, row.workspace_id, null, { label: 'portone', ip: '' }, 'pass_revoked', now);
       return 'refunded';
     }
@@ -131,6 +143,13 @@ export async function completePayment(db: Db, ctx: AuthContext, paymentId: strin
   if (result === 'not_paid' || result === 'failed') throw new AppError('billing_not_paid');
 }
 
+/** What each event announces. Until the lookup agrees, PortOne is asked to deliver the event again. */
+const EXPECTED: Record<string, readonly string[]> = {
+  'Transaction.Paid': ['PAID', 'FAILED', 'PARTIAL_CANCELLED', 'CANCELLED'],
+  'Transaction.PartialCancelled': ['PARTIAL_CANCELLED', 'CANCELLED'],
+  'Transaction.Cancelled': ['CANCELLED'],
+};
+
 /**
  * Handles a webhook whose signature has been verified. The body is only a hint about which payment to
  * look up. An event is recorded once it has been dealt with, so one that failed half-way is retried.
@@ -141,9 +160,58 @@ export async function handleWebhook(db: Db, eventId: string, body: unknown, opts
   const paymentId = typeof event.data?.paymentId === 'string' ? event.data.paymentId : '';
   if (db.prepare('SELECT 1 FROM billing_events WHERE event_id = ?').get(eventId)) return 'duplicate';
   // Other products may share the PortOne store: payments we did not register are none of our business.
-  const outcome = type.startsWith('Transaction.') && getPayment(db, paymentId) ? settle(db, paymentId, await (opts.fetchPayment ?? defaultFetcher(db, opts.env))(paymentId), opts) : 'ignored';
+  let outcome: Settlement | 'ignored' = 'ignored';
+  if (type.startsWith('Transaction.') && getPayment(db, paymentId)) {
+    const p = await (opts.fetchPayment ?? defaultFetcher(db, opts.env))(paymentId);
+    outcome = settle(db, paymentId, p, opts);
+    if (Object.hasOwn(EXPECTED, type) && !EXPECTED[type]!.includes(p?.status ?? '')) throw new AppError('billing_unavailable');
+  }
   db.prepare('INSERT OR IGNORE INTO billing_events (event_id, type, payment_id, outcome, received_at) VALUES (?, ?, ?, ?, ?)').run(eventId, type.slice(0, 100), paymentId.slice(0, 100), outcome, opts.now ?? Date.now());
   return outcome;
+}
+
+export interface Reconciled {
+  checked: number;
+  changed: number;
+  failed: number;
+}
+
+/**
+ * Daily check against PortOne, because webhooks alone are not enough: the buyer's browser can redirect them
+ * (`noticeUrls`), and they can get lost. Finds refunds of passes in use and payments that were never confirmed.
+ */
+export async function reconcilePayments(db: Db, opts: { fetchPayment?: FetchPayment; now?: number; env?: Env } = {}): Promise<Reconciled> {
+  const env = opts.env ?? process.env;
+  const now = opts.now ?? Date.now();
+  // Passes bought in a mode that has been switched off since.
+  const stale = db.prepare(`SELECT DISTINCT w.id FROM workspaces w JOIN billing_payments p ON p.workspace_id = w.id WHERE w.plan_expires_at > ? AND p.granted_at IS NOT NULL AND p.source IN ('test','mock')`).all(now) as { id: string }[];
+  for (const w of stale) recomputePlan(db, w.id, env);
+
+  const result: Reconciled = { checked: 0, changed: 0, failed: 0 };
+  if (billingMode(env) !== 'portone_v2') return result;
+  const fetchPayment = opts.fetchPayment ?? defaultFetcher(db, env);
+  const queue = db
+    .prepare(
+      `SELECT p.payment_id AS id FROM billing_payments p JOIN workspaces w ON w.id = p.workspace_id
+       WHERE ((p.status = 'paid' OR p.ended_at IS NOT NULL) AND p.source IN ('live','test') AND w.plan_expires_at > @now AND p.granted_at > @year)
+          OR (p.status IN ('pending','failed') AND p.created_at BETWEEN @week AND @settled)`,
+    )
+    .all({ now, year: now - 400 * DAY_MS, week: now - 7 * DAY_MS, settled: now - 10 * 60_000 }) as { id: string }[];
+  const worker = async () => {
+    // Several failures mean PortOne is down or the key is wrong; tomorrow's run tries again.
+    for (let next = queue.shift(); next && result.failed < 5; next = queue.shift()) {
+      try {
+        const outcome = settle(db, next.id, await fetchPayment(next.id), { now, env });
+        result.checked++;
+        if (outcome === 'granted' || outcome === 'refunded') result.changed++;
+      } catch (e) {
+        result.failed++;
+        console.error(`[sugeummate:billing] reconcile ${next.id}: ${e instanceof Error ? e.message : 'error'}`);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 5 }, worker));
+  return result;
 }
 
 export function listPayments(db: Db, workspaceId: string): BillingPaymentRow[] {

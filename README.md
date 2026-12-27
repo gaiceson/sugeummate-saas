@@ -36,7 +36,7 @@ npm start                         # 127.0.0.1:3903, systemd나 pm2로 상시 실
 
 - Cloudflare Tunnel의 Public Hostname `sugeummate.aiautodeck.com`을 `http://localhost:3903`에 연결합니다.
 - 앱은 127.0.0.1에서만 대기합니다. IP 제한이 `CF-Connecting-IP`를 신뢰하므로 포트를 외부에 직접 열지 마세요.
-- 연체 판정 크론(한국 시각 00:05, 서버가 UTC인 경우): `5 15 * * * cd /srv/sugeummate && npm run cron:overdue`
+- 연체 판정과 결제 대사(환불·누락 확인) 크론(한국 시각 00:05, 서버가 UTC인 경우): `5 15 * * * cd /srv/sugeummate && npm run cron:overdue`
 - `data/`(DB와 업로드 파일)를 백업하세요. 실행 중에는 `sqlite3 data/sugeummate.db ".backup backup.db"`를 사용합니다.
 - `APP_SECRET`을 바꾸면 이미 보낸 거래처 링크가 모두 닫힙니다.
 
@@ -46,7 +46,7 @@ npm start                         # 127.0.0.1:3903, systemd나 pm2로 상시 실
 2. 웹훅(버전 `2024-04-25`) URL을 `https://sugeummate.aiautodeck.com/api/webhooks/portone`으로 등록하고 시크릿을 `PORTONE_WEBHOOK_SECRET`에 넣습니다.
 3. `NEXT_PUBLIC_PORTONE_EASY_PAY`에는 KICC와 계약한 간편결제만 적습니다.
 
-값이 하나라도 비어 있으면 결제 화면이 꺼집니다. 테스트 채널로 확인할 때만 `PORTONE_ALLOW_TEST_CHANNEL=true`를 쓰고, 끝나면 끄세요.
+값이 하나라도 비어 있으면 결제 화면이 꺼집니다. 테스트 채널로 확인할 때만 `PORTONE_ALLOW_TEST_CHANNEL=true`를 쓰고, 끝나면 끄세요. 끈 뒤 `npm run cron:overdue`를 한 번 실행하면 테스트 결제로 받은 이용권이 회수됩니다.
 
 ### 결제 규칙
 

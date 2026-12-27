@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calcTax, formatQuantity, formatWon, lineAmount, parseQuantity, parseWon } from '@/lib/tax';
+import { calcTax, formatQuantity, formatWon, lineAmount, parseQuantity, parseWon, MAX_AMOUNT, sumAmounts } from '@/lib/tax';
 
 describe('부가세 별도', () => {
   it.each([
@@ -68,4 +68,9 @@ describe('품목 금액', () => {
 it('원화와 수량을 표시한다', () => {
   expect(formatWon(1_234_567)).toBe('1,234,567원');
   expect(formatQuantity(150)).toBe('1.5');
+});
+
+describe('합계 한도', () => {
+  it('한도 안의 합계를 낸다', () => expect(sumAmounts([1000, -200])).toBe(800));
+  it.each([[[MAX_AMOUNT, 1]], [[MAX_AMOUNT + 1, -10]], [[-1]], [[lineAmount(10_000_000, 99_999_999_999)]]])('%j는 계산하지 않는다', (amounts) => expect(sumAmounts(amounts)).toBeNull());
 });

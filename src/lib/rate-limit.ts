@@ -39,7 +39,7 @@ export function rateLimit(db: Db, key: string, limit: number, windowSec: number,
     }
     db.prepare('UPDATE rate_limits SET count = count + 1 WHERE key = ?').run(key);
     return { ok: true, remaining: limit - row.count - 1, retryAfterSec: 0 };
-  })();
+  }).immediate();
 }
 
 /** Drops counters whose window ended more than a day ago. */

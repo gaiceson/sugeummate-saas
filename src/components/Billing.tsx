@@ -105,17 +105,17 @@ export function Checkout({ d, options, easyPay, email }: { d: Dict; options: Tie
   );
 }
 
-/** Finishes a payment that came back through a redirect. */
-export function PaymentReturn({ d, paymentId, failed }: { d: Dict; paymentId: string; failed: string }) {
-  const [error, setError] = useState(failed);
+/** Finishes a payment that came back through a redirect. The page shows it instead of the checkout, so nobody pays twice meanwhile. */
+export function PaymentReturn({ d, paymentId }: { d: Dict; paymentId: string }) {
+  const router = useRouter();
   const finish = useFinish();
   const started = useRef(false);
   useEffect(() => {
-    if (failed || started.current) return;
+    if (started.current) return;
     started.current = true;
-    complete(paymentId).then(finish, (e) => setError(messageOf(d, e)));
-  }, [d, paymentId, failed, finish]);
-  return error ? <ErrorText>{error}</ErrorText> : <OkText>{d.billing.confirming}</OkText>;
+    complete(paymentId).then(finish, (e) => router.replace(`/dashboard/billing?error=${e instanceof Error && isErrorCode(e.message) ? e.message : 'unknown'}`));
+  }, [paymentId, finish, router]);
+  return <OkText>{d.billing.confirming}</OkText>;
 }
 
 export function Recheck({ d, paymentId }: { d: Dict; paymentId: string }) {

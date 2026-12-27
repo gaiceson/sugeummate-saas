@@ -17,6 +17,9 @@ export interface TaxBreakdown {
   total: number;
 }
 
+/** 1,000억 원 미만. Far below where integer arithmetic would lose precision. */
+export const MAX_AMOUNT = 99_999_999_999;
+
 /** 국고금 관리법에 따른 10원 미만 절사. */
 const floor10 = (n: number) => Math.floor(n / 10) * 10;
 
@@ -40,6 +43,12 @@ export function calcTax(sum: number, mode: TaxMode): TaxBreakdown {
   const localTax = floor10(incomeTax / 10);
   const withholding = incomeTax + localTax;
   return { supply: sum, vat: 0, withholding, incomeTax, localTax, total: sum - withholding };
+}
+
+/** 품목 금액들의 합계. Null when a line or the sum is over the limit, or the sum is negative. */
+export function sumAmounts(amounts: readonly number[]): number | null {
+  const sum = amounts.reduce((a, n) => a + n, 0);
+  return sum < 0 || sum > MAX_AMOUNT || amounts.some((n) => Math.abs(n) > MAX_AMOUNT) ? null : sum;
 }
 
 /** "1.5" → 150. Null unless it is a positive number with at most two decimals. */

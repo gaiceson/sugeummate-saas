@@ -4,7 +4,7 @@ import { newId } from '../ids';
 import { logActivity, type Actor } from '../activity';
 import { isValidDate, kstDate, kstMonth } from '../dates';
 import { limitsFor } from '../plans';
-import { calcTax, isTaxMode, lineAmount, parseQuantity, parseWon } from '../tax';
+import { calcTax, isTaxMode, lineAmount, parseQuantity, parseWon, sumAmounts } from '../tax';
 import { getSecret, signInvoiceToken } from '../tokens';
 import { multilineText, normalizeEmail, optionalPhone, optionalText, requireText } from '../validate';
 import { getWorkspace } from './auth';
@@ -12,8 +12,6 @@ import { hasBankInfo } from './workspace';
 import type { InvoiceRow, InvoiceStatus, ItemRow, PaymentReportRow, TaxRequestRow, ViewRow } from '../types';
 
 export const MAX_ITEMS = 50;
-/** 1,000억 원 미만. Far below where integer arithmetic would lose precision. */
-export const MAX_AMOUNT = 99_999_999_999;
 const SYSTEM: Actor = { label: 'system', ip: '' };
 
 export interface InvoiceInput {
@@ -49,8 +47,8 @@ function parseInput(input: InvoiceInput) {
   const dueDate = String(input.dueDate ?? '');
   if (!isValidDate(dueDate)) throw new AppError('date_invalid');
   const items = parseItems(input.items);
-  const sum = items.reduce((a, i) => a + i.amount, 0);
-  if (sum <= 0 || sum > MAX_AMOUNT || items.some((i) => Math.abs(i.amount) > MAX_AMOUNT)) throw new AppError('amount_invalid');
+  const sum = sumAmounts(items.map((i) => i.amount));
+  if (!sum) throw new AppError('amount_invalid');
   const tax = calcTax(sum, input.taxMode);
   if (tax.total <= 0) throw new AppError('amount_invalid');
   // 3.3% 원천징수 대상(면세 인적용역)은 세금계산서 발행 대상이 아니다.
@@ -151,21 +149,33 @@ export function isEditable(inv: InvoiceRow): boolean {
   return inv.status !== 'paid' && inv.status !== 'payment_reported';
 }
 
-export function updateInvoice(db: Db, workspaceId: string, actor: Actor, id: string, raw: InvoiceInput, opts: { publish?: boolean; now?: number } = {}): void {
+/**
+ * Returns true when the edit replaced the client link: after a change of client on a published invoice,
+ * the previous client must not be able to open what is now somebody else's invoice.
+ */
+export function updateInvoice(db: Db, workspaceId: string, actor: Actor, id: string, raw: InvoiceInput, opts: { publish?: boolean; now?: number } = {}): boolean {
   const now = opts.now ?? Date.now();
   const v = parseInput(raw);
-  db.transaction(() => {
+  return db.transaction(() => {
     const inv = getInvoice(db, workspaceId, id);
     if (!isEditable(inv)) throw new AppError('invalid_state');
+    const newClient = v.clientName !== inv.client_name;
+    const relinked = newClient && inv.published_at !== null;
+    if (inv.published_at && v.dueDate !== inv.due_date && v.dueDate < inv.issue_date) throw new AppError('date_invalid');
+    // 이미 발행한 세금계산서와 장부(CSV)가 어긋나지 않게 한다. 마감일과 메모는 계속 고칠 수 있다.
+    const billing = newClient || v.taxMode !== inv.tax_mode || v.taxInvoice !== inv.tax_invoice || v.tax.supply !== inv.supply_amount || v.tax.vat !== inv.vat_amount || v.tax.total !== inv.total_amount;
+    if (billing && db.prepare('SELECT 1 FROM tax_requests WHERE invoice_id = ? AND issued_at IS NOT NULL').get(id)) throw new AppError('tax_issued_locked');
     db.prepare(
       `UPDATE invoices SET client_name = ?, contact_name = ?, contact_email = ?, contact_phone = ?, tax_mode = ?, supply_amount = ?, vat_amount = ?, withholding_amount = ?, total_amount = ?, tax_invoice = ?, due_date = ?, memo = ?, updated_at = ? WHERE id = ?`,
     ).run(v.clientName, v.contactName, v.contactEmail, v.contactPhone, v.taxMode, v.tax.supply, v.tax.vat, v.tax.withholding, v.tax.total, v.taxInvoice, v.dueDate, v.memo, now, id);
-    // 세금계산서를 발행하지 않는 청구로 바뀌면 미처리 발행 요청도 사라진다.
-    if (!v.taxInvoice) db.prepare('DELETE FROM tax_requests WHERE invoice_id = ? AND issued_at IS NULL').run(id);
+    // 세금계산서를 발행하지 않거나 다른 거래처의 청구로 바뀌면 미처리 발행 요청도 사라진다.
+    if (!v.taxInvoice || newClient) db.prepare('DELETE FROM tax_requests WHERE invoice_id = ? AND issued_at IS NULL').run(id);
     saveItems(db, id, v.items);
     logActivity(db, workspaceId, id, actor, 'updated', now);
+    if (relinked) reissueLink(db, workspaceId, actor, id);
     if (opts.publish && !inv.published_at) publishInvoice(db, workspaceId, actor, id, now);
     else refreshStatus(db, id, now);
+    return relinked;
   }).immediate();
 }
 
@@ -179,7 +189,7 @@ export function publishInvoice(db: Db, workspaceId: string, actor: Actor, id: st
     db.prepare('UPDATE invoices SET published_at = ?, issue_date = ?, updated_at = ? WHERE id = ?').run(now, kstDate(now), now, id);
     logActivity(db, workspaceId, id, actor, 'published', now);
     refreshStatus(db, id, now);
-  })();
+  }).immediate();
 }
 
 export function portalPath(db: Db, inv: InvoiceRow): string {
@@ -196,10 +206,21 @@ export function reissueLink(db: Db, workspaceId: string, actor: Actor, id: strin
 
 // ── 입금·세금계산서 처리 ─────────────────────────────────────────────────
 
-export function markPaid(db: Db, workspaceId: string, actor: Actor, id: string, now: number = Date.now()): void {
+/**
+ * `ref` is the id of the report or request the page was showing ('' for none). If another tab, a teammate or
+ * the client changed it meanwhile, the action is refused rather than applied to something nobody looked at.
+ */
+function requireSeen(current: { id: string } | undefined, ref: string | undefined): void {
+  if (ref !== undefined && (current?.id ?? '') !== ref) throw new AppError('invalid_state');
+}
+
+const pendingReport = (db: Db, id: string) => db.prepare(`SELECT id FROM payment_reports WHERE invoice_id = ? AND state = 'pending'`).get(id) as { id: string } | undefined;
+
+export function markPaid(db: Db, workspaceId: string, actor: Actor, id: string, now: number = Date.now(), ref?: string): void {
   db.transaction(() => {
     const inv = getInvoice(db, workspaceId, id);
     if (!inv.published_at || inv.paid_at) throw new AppError('invalid_state');
+    requireSeen(pendingReport(db, id), ref);
     db.prepare(`UPDATE payment_reports SET state = 'confirmed' WHERE invoice_id = ? AND state = 'pending'`).run(id);
     db.prepare('UPDATE invoices SET paid_at = ? WHERE id = ?').run(now, id);
     logActivity(db, workspaceId, id, actor, 'paid', now);
@@ -213,25 +234,36 @@ export function reopenInvoice(db: Db, workspaceId: string, actor: Actor, id: str
     const inv = getInvoice(db, workspaceId, id);
     if (!inv.paid_at) throw new AppError('invalid_state');
     requireCapacity(db, workspaceId, now);
+    if (!hasBankInfo(getWorkspace(db, workspaceId)!)) throw new AppError('bank_required');
     db.prepare('UPDATE invoices SET paid_at = NULL WHERE id = ?').run(id);
+    // 거래처의 입금 알림도 확인 전으로 돌아간다. Every reopen does this, so at most one report is ever confirmed.
+    db.prepare(`UPDATE payment_reports SET state = 'pending' WHERE invoice_id = ? AND state = 'confirmed'`).run(id);
     logActivity(db, workspaceId, id, actor, 'reopened', now);
     refreshStatus(db, id, now);
   }).immediate();
 }
 
 /** 통장에 입금이 확인되지 않은 알림을 반려한다. */
-export function rejectReport(db: Db, workspaceId: string, actor: Actor, id: string, now: number = Date.now()): void {
+export function rejectReport(db: Db, workspaceId: string, actor: Actor, id: string, now: number = Date.now(), ref?: string): void {
   db.transaction(() => {
     getInvoice(db, workspaceId, id);
+    requireSeen(pendingReport(db, id), ref);
     if (db.prepare(`UPDATE payment_reports SET state = 'rejected' WHERE invoice_id = ? AND state = 'pending'`).run(id).changes === 0) throw new AppError('invalid_state');
     logActivity(db, workspaceId, id, actor, 'report_rejected', now);
     refreshStatus(db, id, now);
   }).immediate();
 }
 
-export function markTaxIssued(db: Db, workspaceId: string, actor: Actor, id: string, now: number = Date.now()): void {
+/** What a page showing a tax request hands back as `ref`: the request together with the amounts it was issued for. */
+export function taxRef(inv: InvoiceRow, request: { id: string }): string {
+  return `${request.id}:${inv.supply_amount}:${inv.vat_amount}`;
+}
+
+export function markTaxIssued(db: Db, workspaceId: string, actor: Actor, id: string, now: number = Date.now(), ref?: string): void {
   db.transaction(() => {
-    getInvoice(db, workspaceId, id);
+    const inv = getInvoice(db, workspaceId, id);
+    const open = db.prepare('SELECT id FROM tax_requests WHERE invoice_id = ? AND issued_at IS NULL').get(id) as { id: string } | undefined;
+    requireSeen(open && { id: taxRef(inv, open) }, ref);
     if (db.prepare('UPDATE tax_requests SET issued_at = ? WHERE invoice_id = ? AND issued_at IS NULL').run(now, id).changes === 0) throw new AppError('invalid_state');
     logActivity(db, workspaceId, id, actor, 'tax_issued', now);
     refreshStatus(db, id, now);
