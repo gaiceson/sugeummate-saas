@@ -1,0 +1,240 @@
+import { expect, test, type Browser, type Page } from '@playwright/test';
+import { createHmac, randomInt } from 'node:crypto';
+
+const PDF = { name: '통장사본.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n%e2e') };
+const ip = () => `10.${randomInt(256)}.${randomInt(256)}.${randomInt(1, 255)}`;
+
+/** Signs up a workspace of its own, from an address of its own (as Cloudflare would report it). */
+async function start(page: Page, opts: { bank?: boolean } = {}): Promise<void> {
+  await page.setExtraHTTPHeaders({ 'CF-Connecting-IP': ip() });
+  await page.goto('/signup');
+  await page.getByLabel('상호명').fill('한결디자인');
+  await page.getByLabel('이름', { exact: true }).fill('김수금');
+  await page.getByLabel('이메일').fill(`e2e-${Date.now()}-${randomInt(1e9)}@example.com`);
+  await page.getByLabel('비밀번호').fill('e2e-password');
+  await page.getByRole('button', { name: '가입하고 시작하기' }).click();
+  await expect(page.getByRole('heading', { name: '수금 현황' })).toBeVisible();
+  if (opts.bank === false) return;
+  await page.goto('/dashboard/settings');
+  await page.getByLabel('은행').fill('국민은행');
+  await page.getByLabel('계좌번호').fill('123456-78-901234');
+  await page.getByLabel('예금주').fill('김수금');
+  await page.getByRole('button', { name: '저장' }).click();
+  await expect(page.getByTestId('flash-ok')).toBeVisible();
+}
+
+async function createInvoice(page: Page, client = '오름커머스', opts: { mode?: string } = {}): Promise<string> {
+  await page.goto('/dashboard/invoices/new');
+  await page.getByLabel('거래처명').fill(client);
+  await page.getByLabel('품목명').fill('로고 디자인');
+  await page.getByLabel('단가(원)').fill('1000000');
+  if (opts.mode) await page.getByText(opts.mode).click();
+  await page.getByRole('button', { name: '저장하고 링크 만들기' }).click();
+  await expect(page.getByTestId('flash-ok')).toContainText('발행했습니다');
+  return page.getByTestId('portal-link').inputValue();
+}
+
+/** The client: another browser without the seller's cookies. */
+async function openAsClient(browser: Browser, link: string, address = ip()): Promise<Page> {
+  const page = await (await browser.newContext({ extraHTTPHeaders: { 'CF-Connecting-IP': address }, permissions: ['clipboard-read', 'clipboard-write'] })).newPage();
+  await page.goto(link);
+  return page;
+}
+
+for (const [path, title] of [['/terms', '이용약관'], ['/privacy', '개인정보처리방침'], ['/refund', '환불규정']] as const) {
+  test(`${path}는 로그인 없이 200이고 사업자 정보가 있다`, async ({ page }) => {
+    expect((await page.goto(path))!.status()).toBe(200);
+    await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible();
+    await expect(page.getByRole('contentinfo')).toContainText('2019-서울구로-2074');
+    await expect(page.getByRole('contentinfo')).toContainText('253-46-00451');
+  });
+}
+
+test('첫 화면은 한국어이고, 헤더 버튼 글자가 보이며, 영어로 바꿀 수 있다', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
+  const button = page.locator('.nav a.btn');
+  await expect(button).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(button).toHaveCSS('background-color', 'rgb(11, 107, 79)');
+  await page.getByRole('link', { name: 'EN' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('until it is paid');
+});
+
+test('로그인하지 않으면 대시보드에 들어갈 수 없고, 틀린 비밀번호는 거부된다', async ({ page }) => {
+  await page.setExtraHTTPHeaders({ 'CF-Connecting-IP': ip() });
+  await page.goto('/dashboard');
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel('이메일').fill('nobody@example.com');
+  await page.getByLabel('비밀번호').fill('wrong-password');
+  await page.getByRole('button', { name: '로그인' }).click();
+  await expect(page.getByTestId('flash-error')).toContainText('이메일 또는 비밀번호');
+});
+
+test('세금 계산 방식을 바꾸면 입금액이 바로 바뀐다', async ({ page }) => {
+  await start(page);
+  await page.goto('/dashboard/invoices/new');
+  await page.getByLabel('단가(원)').fill('1000000');
+  await expect(page.getByTestId('sum-total')).toHaveText('1,100,000원');
+  await page.getByText('부가세 포함').click();
+  await expect(page.getByTestId('sum-supply')).toHaveText('909,091원');
+  await page.getByText('프리랜서 3.3% 공제').click();
+  await expect(page.getByTestId('sum-total')).toHaveText('967,000원');
+  await expect(page.getByLabel('세금계산서 발행 대상')).toBeDisabled();
+});
+
+test('계좌가 없으면 발행이 막히고 입력한 내용은 남는다', async ({ page }) => {
+  await start(page, { bank: false });
+  await page.goto('/dashboard/invoices/new');
+  await page.getByLabel('거래처명').fill('오름커머스');
+  await page.getByLabel('품목명').fill('로고');
+  await page.getByLabel('단가(원)').fill('50000');
+  await page.getByRole('button', { name: '저장하고 링크 만들기' }).click();
+  await expect(page.getByTestId('flash-error')).toContainText('입금 계좌');
+  await expect(page.getByLabel('거래처명')).toHaveValue('오름커머스');
+});
+
+test('거래처가 열람하고 입금을 알리면 판매자가 확인해 입금완료로 끝난다', async ({ page, browser }) => {
+  await start(page);
+  const link = await createInvoice(page);
+  await expect(page.getByTestId('status')).toHaveText('청구발송');
+
+  const client = await openAsClient(browser, link, '198.51.100.77');
+  await expect(client.getByTestId('portal-total')).toHaveText('1,100,000원');
+  await client.getByRole('button', { name: '계좌번호 복사' }).click();
+  await expect(client.getByText('복사했습니다')).toBeVisible();
+  expect(await client.evaluate(() => navigator.clipboard.readText())).toBe('123456-78-901234');
+
+  await page.reload();
+  await expect(page.getByTestId('status')).toHaveText('열람됨');
+  await expect(page.getByTestId('view-count')).toHaveText('1');
+  await expect(page.getByTestId('views')).toContainText('198.51.100.77');
+
+  await client.getByLabel('입금자명').fill('오름커머스(주)');
+  await client.getByRole('button', { name: '입금 완료 알리기' }).click();
+  await expect(client.getByTestId('pay-section')).toContainText('입금 알림을 보냈습니다');
+
+  await page.reload();
+  await expect(page.getByTestId('status')).toHaveText('입금확인 대기');
+  await expect(page.getByTestId('payment-report')).toContainText('오름커머스(주)');
+  await page.getByRole('button', { name: '입금 확인' }).click();
+  await expect(page.getByTestId('status')).toHaveText('입금완료');
+  await client.reload();
+  await expect(client.getByTestId('portal-paid')).toBeVisible();
+});
+
+test('거래처가 세금계산서를 요청하고 판매자가 발행 완료로 표시한다', async ({ page, browser }) => {
+  await start(page);
+  const client = await openAsClient(browser, await createInvoice(page));
+  const form = client.getByTestId('tax-section');
+  await form.getByLabel('사업자등록번호').fill('111-11-11111');
+  await form.getByLabel('발행 이메일').fill('tax@example.com');
+  await form.getByRole('button', { name: '발행 요청하기' }).click();
+  await expect(client.getByTestId('flash-error')).toContainText('사업자등록번호');
+  await form.getByLabel('사업자등록번호').fill('123-45-67891');
+  await form.getByLabel('발행 이메일').fill('tax@example.com');
+  await form.getByRole('button', { name: '발행 요청하기' }).click();
+  await expect(form).toContainText('발행을 요청했습니다');
+
+  await page.reload();
+  await expect(page.getByTestId('status')).toHaveText('세금계산서 요청');
+  await expect(page.getByTestId('tax-request')).toContainText('123-45-67891');
+  await page.getByRole('button', { name: '발행 완료로 표시' }).click();
+  await expect(page.getByTestId('status')).toHaveText('열람됨');
+});
+
+test('독촉 문구에 거래처와 금액이 채워지고 톤을 바꿀 수 있다', async ({ page }) => {
+  await start(page);
+  const link = await createInvoice(page, '서린물산');
+  const body = page.getByTestId('reminder-body');
+  await expect(body).toContainText('서린물산');
+  await page.getByRole('button', { name: '연체 2차 (단호)' }).click();
+  await expect(body).toContainText('3영업일');
+  await page.getByRole('button', { name: '문자' }).click();
+  await expect(body).toContainText('1,100,000원');
+  await expect(body).toContainText(link);
+});
+
+test('링크를 교체하면 예전 링크가 닫히고, 다른 사업장은 청구서를 볼 수 없다', async ({ page, browser }) => {
+  await start(page);
+  const link = await createInvoice(page);
+  const detail = page.url();
+  page.on('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: '새 링크로 교체' }).click();
+  await expect(page.getByTestId('flash-ok')).toContainText('교체');
+  const client = await openAsClient(browser, link);
+  await expect(client.getByRole('heading')).toHaveText('열 수 없는 링크입니다');
+  await start(client, { bank: false });
+  expect((await client.goto(detail))!.status()).toBe(404);
+});
+
+test('Free 한도에 도달하면 막히고, Pro 결제 후 CSV와 첨부를 쓸 수 있다', async ({ page, browser }) => {
+  await start(page);
+  let link = '';
+  for (let i = 1; i <= 5; i++) link = await createInvoice(page, `거래처${i}`);
+  await page.goto('/dashboard/invoices/new');
+  await expect(page.getByTestId('limit-notice')).toBeVisible();
+
+  await page.goto('/dashboard/billing');
+  await page.getByTestId('pay-pro').click();
+  await expect(page.getByTestId('flash-ok')).toContainText('이용권이 적용');
+  await expect(page.getByTestId('current-plan')).toHaveText('Pro');
+  await expect(page.getByTestId('plan-badge')).toHaveText('Pro');
+  await expect(page.getByTestId('payments')).toContainText('결제완료');
+  await createInvoice(page, '거래처6');
+
+  await page.goto('/dashboard/settings');
+  await page.getByTestId('file-bankbook').locator('input[type=file]').setInputFiles(PDF);
+  await page.getByTestId('file-bankbook').getByRole('button', { name: '올리기' }).click();
+  await expect(page.getByTestId('file-bankbook')).toContainText('통장사본.pdf');
+  const client = await openAsClient(browser, link);
+  const [download] = await Promise.all([client.waitForEvent('download'), client.getByRole('link', { name: '통장사본 내려받기' }).click()]);
+  expect(download.suggestedFilename()).toBe('통장사본.pdf');
+
+  const csv = await (await page.request.get('/api/export/invoices')).body();
+  expect(csv.subarray(0, 3)).toEqual(Buffer.from([0xef, 0xbb, 0xbf]));
+  expect(csv.toString('utf8')).toContain('거래처6');
+});
+
+test('Business는 팀원을 초대할 수 있다', async ({ page, browser }) => {
+  await start(page);
+  await page.goto('/dashboard/team');
+  await expect(page.getByTestId('team-locked')).toBeVisible();
+  await page.goto('/dashboard/billing');
+  await page.getByTestId('pay-business').click();
+  await expect(page.getByTestId('current-plan')).toHaveText('Business');
+  await page.goto('/dashboard/team');
+  await page.getByLabel('이메일').fill(`mate-${Date.now()}-${randomInt(1e9)}@example.com`);
+  await page.getByRole('button', { name: '초대 링크 만들기' }).click();
+  const mate = await openAsClient(browser, await page.getByTestId('invite-link').inputValue());
+  await mate.getByLabel('이름', { exact: true }).fill('팀원');
+  await mate.getByLabel('비밀번호').fill('mate-password');
+  await mate.getByRole('button', { name: '팀에 참여하기' }).click();
+  await expect(mate.getByTestId('workspace-name')).toHaveText('한결디자인');
+  await mate.goto('/dashboard/billing');
+  await expect(mate.getByText('결제는 대표 계정만')).toBeVisible();
+});
+
+test('크론, 웹훅, 결제 API는 인증 없이 쓸 수 없다', async ({ request }) => {
+  expect((await request.post('/api/cron/overdue-check')).status()).toBe(401);
+  expect((await request.post('/api/cron/overdue-check', { headers: { Authorization: 'Bearer e2e-cron' } })).status()).toBe(200);
+  expect((await request.post('/api/webhooks/portone', { data: { type: 'Transaction.Paid' } })).status()).toBe(401);
+  expect((await request.post('/api/billing/portone/prepare', { data: { tier: 'pro' } })).status()).toBe(403);
+  expect((await request.post('/api/billing/portone/prepare', { data: { tier: 'pro' }, headers: { 'Sec-Fetch-Site': 'same-origin' } })).status()).toBe(401);
+  const [id, ts, body] = ['evt-e2e', String(Math.floor(Date.now() / 1000)), '{"type":"Transaction.Paid","data":{"paymentId":"unknown"}}'];
+  const signature = createHmac('sha256', Buffer.from('ZTJlLXBsYWNlaG9sZGVyLXdlYmhvb2s=', 'base64')).update(`${id}.${ts}.${body}`).digest('base64');
+  const res = await request.post('/api/webhooks/portone', { data: body, headers: { 'Content-Type': 'application/json', 'webhook-id': id, 'webhook-timestamp': ts, 'webhook-signature': `v1,${signature}` } });
+  expect(await res.json()).toEqual({ ok: true, outcome: 'ignored' });
+});
+
+test('좁은 화면에서도 가로로 넘치지 않는다', async ({ page, browser }) => {
+  await start(page);
+  const link = await createInvoice(page);
+  const client = await openAsClient(browser, link);
+  for (const [p, urls] of [[client, [link, '/', '/refund']], [page, ['/dashboard', '/dashboard/invoices/new', '/dashboard/billing', '/dashboard/settings', page.url()]]] as const) {
+    await p.setViewportSize({ width: 375, height: 740 });
+    for (const url of urls) {
+      await p.goto(url);
+      expect(await p.evaluate(() => document.documentElement.scrollWidth), url).toBeLessThanOrEqual(375);
+    }
+  }
+});
