@@ -137,6 +137,11 @@ describe('언어·법적 고지', () => {
   });
   it('사업자 정보가 정확하다', () => expect(BUSINESS).toMatchObject({ representative: '손동현', regNo: '253-46-00451', mailOrderNo: '2019-서울구로-2074' }));
   it('결제 위탁사를 밝힌다', () => expect(JSON.stringify(LEGAL.privacy)).toMatch(/주식회사 포트원\(PortOne\).*한국정보통신/));
+  it('국외 이전 국가명을 밝힌다', () => {
+    const privacy = JSON.stringify(LEGAL.privacy);
+    expect(privacy).toContain('Hostinger International Ltd.(인도네시아 자카르타)');
+    expect(privacy).toContain('Cloudflare, Inc.(미국)');
+  });
   it('청약철회와 부분환불 기준이 있다', () => expect(JSON.stringify(LEGAL.refund)).toMatch(/7일.*남은 일수 ÷ 30일/));
   it('환불 예시 금액이 맞다', () => expect(Math.ceil((29_000 * 20) / 30)).toBe(19_334));
 });
