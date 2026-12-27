@@ -349,3 +349,56 @@ test('초대 링크에서 간편 로그인으로 팀에 참여한다', async ({ 
   await consent(mate, email);
   await expect(mate.getByTestId('workspace-name')).toHaveText('한결디자인');
 });
+
+test('이메일로 만든 계정은 비밀번호를 한 번 확인해야 간편 로그인에 연결된다', async ({ page }) => {
+  const email = newEmail();
+  const logout = async () => {
+    await page.getByRole('button', { name: '로그아웃' }).click();
+    await expect(page).toHaveURL(/\/login$/);
+  };
+  await page.setExtraHTTPHeaders({ 'CF-Connecting-IP': ip() });
+  await page.goto('/signup');
+  await page.getByLabel('상호명').fill('먼저 만든 사업장');
+  await page.getByLabel('이름', { exact: true }).fill('김수금');
+  await page.getByLabel('이메일').fill(email);
+  await page.getByLabel('비밀번호').fill('e2e-password');
+  await page.getByRole('button', { name: '가입하고 시작하기' }).click();
+  await expect(page.getByTestId('workspace-name')).toHaveText('먼저 만든 사업장');
+  await logout();
+
+  await page.getByRole('link', { name: 'Google로 계속하기' }).click();
+  await consent(page, email);
+  await expect(page.getByRole('heading', { name: '기존 계정에 연결' })).toBeVisible();
+  await expect(page.getByLabel('이메일')).toHaveValue(email);
+  await page.goto('/dashboard');
+  await expect(page).toHaveURL(/\/login$/);
+  await page.goto('/login/link');
+  // A login started later in another tab takes over: the page left open must not confirm that one.
+  const other = await page.context().newPage();
+  await other.goto('/login');
+  await other.getByRole('link', { name: '카카오로 계속하기' }).click();
+  await consent(other, email);
+  await expect(other.getByText('카카오로 바로 로그인')).toBeVisible();
+  await expect(page.getByText('Google로 바로 로그인')).toBeVisible();
+  await page.getByLabel('비밀번호').fill('e2e-password');
+  await page.getByRole('button', { name: '확인하고 연결하기' }).click();
+  await expect(page.getByTestId('flash-error')).toContainText('완료하지 못했습니다');
+  await page.goto('/login');
+  await page.getByRole('link', { name: 'Google로 계속하기' }).click();
+  await consent(page, email);
+  await page.getByLabel('비밀번호').fill('wrong-password');
+  await page.getByRole('button', { name: '확인하고 연결하기' }).click();
+  await expect(page.getByTestId('flash-error')).toBeVisible();
+  await page.getByLabel('비밀번호').fill('e2e-password');
+  await page.getByRole('button', { name: '확인하고 연결하기' }).click();
+  await expect(page.getByTestId('flash-ok')).toContainText('기존 계정에 연결했습니다');
+  await expect(page.getByTestId('workspace-name')).toHaveText('먼저 만든 사업장');
+  await logout();
+
+  await page.goto('/login/link');
+  await expect(page).toHaveURL(/\/login\?error=oauth_failed$/);
+  await page.getByRole('link', { name: 'Google로 계속하기' }).click();
+  await consent(page, email);
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByTestId('workspace-name')).toHaveText('먼저 만든 사업장');
+});

@@ -46,7 +46,7 @@ npm start                         # 127.0.0.1:3903, systemd나 pm2로 상시 실
 
 - **Google**: Google Cloud 콘솔에서 웹 애플리케이션용 OAuth 클라이언트를 만들고 승인된 리디렉션 URI에 `https://sugeummate.aiautodeck.com/api/auth/oauth/google/callback`을 등록합니다. 동의 화면을 프로덕션으로 게시해야 누구나 로그인할 수 있습니다.
 - **카카오**: 카카오 로그인을 켜고 Redirect URI에 `https://sugeummate.aiautodeck.com/api/auth/oauth/kakao/callback`을 등록합니다. 동의항목에서 닉네임과 카카오계정(이메일)을 설정하세요. `KAKAO_CLIENT_ID`는 REST API 키입니다. 새 키는 Client Secret이 기본으로 켜져 있으니 `KAKAO_CLIENT_SECRET`도 넣으세요.
-- 인증된 이메일만 받습니다. 같은 이메일의 계정이 있으면 그 계정에 연결합니다.
+- 인증된 이메일만 받습니다. 같은 이메일의 비밀번호 계정이 있으면 처음 한 번 그 비밀번호를 확인한 뒤 연결합니다. 이메일 가입은 메일 소유를 확인하지 않으므로, 남이 먼저 만들어 둔 계정에 연결되는 것을 막기 위해서입니다.
 - `OAUTH_MOCK_URL`은 테스트용이며, 앱과 모의 서버가 모두 로컬 주소일 때만 동작합니다.
 
 ## 결제 연결

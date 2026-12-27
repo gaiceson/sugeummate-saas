@@ -2,7 +2,7 @@ export const ERROR_CODES = [
   'invalid_input', 'email_invalid', 'password_too_short', 'email_taken', 'signup_disabled', 'invalid_credentials', 'rate_limited',
   'name_required', 'not_found', 'owner_only', 'team_suspended', 'limit_invoices', 'plan_required', 'items_required', 'too_many_items', 'item_invalid',
   'amount_invalid', 'tax_mode_invalid', 'date_invalid', 'biz_no_invalid', 'phone_invalid', 'bank_required', 'bank_in_use', 'tax_issued_locked', 'invalid_state', 'invoice_changed',
-  'already_reported', 'already_requested', 'link_invalid', 'file_invalid', 'file_too_large', 'invite_invalid', 'invite_email_mismatch', 'oauth_failed', 'oauth_unverified', 'oauth_email_required', 'billing_not_configured',
+  'already_reported', 'already_requested', 'link_invalid', 'file_invalid', 'file_too_large', 'invite_invalid', 'invite_email_mismatch', 'oauth_failed', 'oauth_unverified', 'oauth_email_required', 'oauth_password_needed', 'billing_not_configured',
   'billing_unavailable', 'billing_not_paid', 'billing_mismatch', 'billing_canceled', 'billing_downgrade', 'unknown',
 ] as const;
 

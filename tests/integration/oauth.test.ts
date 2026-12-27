@@ -7,9 +7,10 @@ import { migrate, setDbForTests, type Db } from '@/lib/db';
 import { MIGRATIONS } from '@/lib/db/schema';
 import { oauthMockUrl } from '@/lib/env';
 import { enabledProviders, oauthConfig, parseProfile, type OAuthProfile } from '@/lib/oauth/providers';
-import { beginOAuth, OAUTH_TTL_MS, verifyOAuth } from '@/lib/oauth/state';
-import { createInvitation, getInvitation, getSessionContext, listTeam, login } from '@/lib/services/auth';
-import { signInWithOAuth } from '@/lib/services/oauth';
+import { beginOAuth, OAUTH_TTL_MS, openLink, sealLink, verifyOAuth } from '@/lib/oauth/state';
+import { acceptInvitation, createInvitation, getInvitation, getSessionContext, listTeam, login } from '@/lib/services/auth';
+import { linkWithPassword, signInWithOAuth } from '@/lib/services/oauth';
+import { getSecret } from '@/lib/tokens';
 import { createHash } from 'node:crypto';
 import { context, DAY, expectCode, makeTenant, setPlan, testDb } from '../helpers';
 
@@ -227,15 +228,55 @@ describe('로그인과 가입', () => {
     expect(signInWithOAuth(db, person({ email: 'changed@example.com' }))).toEqual({ userId: first.userId, notice: '' });
     expect(count('users')).toBe(1);
   });
-  it('같은 이메일의 기존 계정에 연결하고, 비밀번호 로그인도 그대로 된다', async () => {
+  it('같은 이메일의 비밀번호 계정이 있으면 세션 없이 확인 화면으로 보낸다', async () => {
     const a = await makeTenant(db);
     answer({ ...GOOGLE, email: ` ${a.user.email.toUpperCase()} ` });
-    const res = await run('google');
-    expect(res.headers.get('location')).toBe('/dashboard?ok=oauthLinked');
-    expect(sessionUser(res)!.user.id).toBe(a.user.id);
-    expect(signInWithOAuth(db, person({ provider: 'kakao', id: '7', email: a.user.email })).userId).toBe(a.user.id);
-    expect(count('workspaces')).toBe(1);
+    const res = await run('google', { query: '?next=/dashboard/billing' });
+    expect(res.headers.get('location')).toBe('/login/link');
+    expect(cookieOf(res, 'sm_session')).toBeUndefined();
+    expect([count('sessions'), count('oauth_accounts')]).toEqual([0, 0]);
+    const cookie = cookieOf(res, 'sm_oauth_link')!;
+    for (const part of ['HttpOnly', 'SameSite=Lax', 'Secure', 'Max-Age=600', 'Path=/login/link']) expect(cookie).toContain(part);
+    expect(openLink(getSecret(db), cookie.split(';')[0]!.slice('sm_oauth_link='.length))).toMatchObject({ profile: { id: 'g-1', email: a.user.email }, next: '/dashboard/billing' });
+  });
+  it('비밀번호가 맞아야 연결되고, 그 뒤로는 바로 로그인된다', async () => {
+    const a = await makeTenant(db);
+    const me = person({ email: a.user.email });
+    await expectCode(() => linkWithPassword(db, me, 'wrong password'), 'invalid_credentials');
+    await expectCode(() => signInWithOAuth(db, me, { confirmedUserId: 'someone-else' }), 'oauth_password_needed');
+    expect(count('oauth_accounts')).toBe(0);
+    expect(await linkWithPassword(db, me, 'correct horse')).toEqual({ userId: a.user.id, notice: 'oauthLinked' });
+    expect(await linkWithPassword(db, me, 'correct horse')).toEqual({ userId: a.user.id, notice: '' });
+    answer({ ...GOOGLE, email: a.user.email });
+    expect(sessionUser(await run('google'))!.user.id).toBe(a.user.id);
+    expect([count('workspaces'), count('oauth_accounts')]).toEqual([1, 1]);
     expect((await login(db, a.user.email, 'correct horse')).id).toBe(a.user.id);
+  });
+  it('한 번 확인했거나 비밀번호가 없는 계정은 두 번째 서비스를 바로 연결한다', async () => {
+    const a = await makeTenant(db);
+    await linkWithPassword(db, person({ email: a.user.email }), 'correct horse');
+    expect(signInWithOAuth(db, person({ provider: 'kakao', id: '7', email: a.user.email }))).toEqual({ userId: a.user.id, notice: 'oauthLinked' });
+    const { userId } = signInWithOAuth(db, person({ id: 'g-2' }));
+    expect(signInWithOAuth(db, person({ provider: 'kakao', id: '8' }))).toEqual({ userId, notice: 'oauthLinked' });
+  });
+  it('확인 대기 쿠키는 위조, 만료, 다른 용도의 쿠키를 받지 않는다', () => {
+    const secret = getSecret(db);
+    const sealed = sealLink(secret, { profile: person(), next: '/dashboard', invite: '' }, 1000);
+    expect(openLink(secret, sealed, 2000)).toMatchObject({ profile: person() });
+    expect(openLink(secret, sealed, 1000 + OAUTH_TTL_MS)).toBeNull();
+    expect(openLink('x'.repeat(32), sealed, 2000)).toBeNull();
+    expect(openLink(secret, undefined, 2000)).toBeNull();
+    expect(openLink(secret, beginOAuth(secret, 'google', { next: null, invite: null }, 1000).cookie, 2000)).toBeNull();
+    expect(verifyOAuth(secret, sealed, 'google', 'x', 2000)).toBeNull();
+  });
+  it('이용권이 끝난 팀원에게는 비밀번호를 묻지 않고 막는다', async () => {
+    const boss = await makeTenant(db, { tier: 'business' });
+    const mate = await acceptInvitation(db, createInvitation(db, boss, 'new.user@example.com'), { name: '팀원', password: 'long enough' });
+    await expectCode(() => signInWithOAuth(db, person()), 'oauth_password_needed');
+    setPlan(db, boss.workspace.id, 'business', Date.now() - 1);
+    await expectCode(() => signInWithOAuth(db, person()), 'team_suspended');
+    await expectCode(() => linkWithPassword(db, person(), 'long enough'), 'team_suspended');
+    expect(context(db, mate).user.role).toBe('member');
   });
   it('간편 로그인 전용 계정은 어떤 비밀번호로도 들어갈 수 없다', async () => {
     signInWithOAuth(db, person());

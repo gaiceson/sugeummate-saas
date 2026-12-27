@@ -7,12 +7,15 @@ import { getDb, type Db } from '@/lib/db';
 import { AppError, attempt, type ErrorCode } from '@/lib/errors';
 import { getAppUrl } from '@/lib/env';
 import { hit } from '@/lib/rate-limit';
-import { parseInvoiceToken } from '@/lib/tokens';
+import { LINK_COOKIE, LINK_PATH, openLink } from '@/lib/oauth/state';
+import { loginError, withNotice } from '@/lib/oauth/url';
+import { getSecret, parseInvoiceToken } from '@/lib/tokens';
 import { field } from '@/lib/validate';
 import type { Dict } from '@/lib/i18n';
 import type { Actor } from '@/lib/activity';
 import { actorOf, clearSessionCookie, requestIp, requireAuth, SESSION_COOKIE, setSessionCookie } from '@/lib/auth/current';
 import { acceptInvitation, createInvitation, createSession, destroySession, login, removeMember, revokeInvitation, signup } from '@/lib/services/auth';
+import { linkWithPassword } from '@/lib/services/oauth';
 import { createInvoice, deleteInvoice, markPaid, markTaxIssued, publishInvoice, rejectReport, reissueLink, reopenInvoice, updateInvoice } from '@/lib/services/invoices';
 import { reportPayment, requestTaxInvoice } from '@/lib/services/portal';
 import { isFileKind, MAX_FILE_BYTES, removeFile, updateSettings, uploadFile } from '@/lib/services/workspace';
@@ -52,6 +55,24 @@ export async function loginAction(form: FormData): Promise<void> {
   if (!res.ok) fail('/login', res.code);
   await setSessionCookie(createSession(db, res.value.id).token);
   redirect('/dashboard');
+}
+
+/** Second step of a first Google/Kakao login to an account that has a password. */
+export async function linkOAuthAction(form: FormData): Promise<void> {
+  const db = getDb();
+  const jar = await cookies();
+  const link = openLink(getSecret(db), jar.get(LINK_COOKIE)?.value);
+  if (!link) redirect(loginError('oauth_failed'));
+  if (field(form, 'attempt') !== link.id) fail(LINK_PATH, 'oauth_failed');
+  // The same limits as the login form: this is another place to guess a password.
+  const byIp = hit(db, 'loginIp', await requestIp());
+  const byEmail = hit(db, 'loginEmail', link.profile.email);
+  if (!byIp.ok || !byEmail.ok) fail(LINK_PATH, 'rate_limited');
+  const res = await attempt(() => linkWithPassword(db, link.profile, field(form, 'password'), { invite: link.invite }));
+  if (!res.ok) fail(res.code.startsWith('invite_') ? `/invite/${link.invite}` : LINK_PATH, res.code);
+  jar.set(LINK_COOKIE, '', { path: LINK_PATH, maxAge: 0 });
+  await setSessionCookie(createSession(db, res.value.userId).token);
+  redirect(withNotice(link.next, res.value.notice));
 }
 
 export async function logoutAction(): Promise<void> {

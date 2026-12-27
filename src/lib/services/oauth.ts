@@ -4,11 +4,11 @@ import { allowSignup, type Env } from '../env';
 import { OAUTH_ONLY } from '../auth/password';
 import type { OAuthProfile } from '../oauth/providers';
 import type { UserRow } from '../types';
-import { consumeInvitation, createOwner, getInvitation, getWorkspace, isSuspended } from './auth';
+import { consumeInvitation, createOwner, getInvitation, getWorkspace, isSuspended, login } from './auth';
 
 export interface OAuthSignIn {
   userId: string;
-  /** Flash message for the first page: the login was attached to an older account, or an invitation could not be used. */
+  /** Flash message for the first page: the login was attached to an existing account, or an invitation could not be used. */
   notice: '' | 'oauthLinked' | 'inviteSkipped';
 }
 
@@ -16,8 +16,11 @@ export interface OAuthSignIn {
  * Finds or creates the account behind a Google or Kakao login, all in one transaction:
  * a login seen before, else the account with the same (provider-confirmed) email, else a new account,
  * which joins the inviting team or gets a workspace of its own.
+ *
+ * Password sign-up does not prove who owns the address, so somebody else may have registered it. The first login
+ * attached to an account with a password therefore needs that password (`linkWithPassword`): `oauth_password_needed`.
  */
-export function signInWithOAuth(db: Db, profile: OAuthProfile, opts: { invite?: string; now?: number; env?: Env } = {}): OAuthSignIn {
+export function signInWithOAuth(db: Db, profile: OAuthProfile, opts: { invite?: string; confirmedUserId?: string; now?: number; env?: Env } = {}): OAuthSignIn {
   const now = opts.now ?? Date.now();
   return db.transaction((): OAuthSignIn => {
     const enter = (user: UserRow, notice: OAuthSignIn['notice'], invitedTo?: string): OAuthSignIn => {
@@ -37,8 +40,11 @@ export function signInWithOAuth(db: Db, profile: OAuthProfile, opts: { invite?: 
 
     const sameEmail = db.prepare('SELECT * FROM users WHERE email = ?').get(profile.email) as UserRow | undefined;
     if (sameEmail) {
+      const result = enter(sameEmail, 'oauthLinked', invite?.workspace.id);
+      const proven = sameEmail.password_hash === OAUTH_ONLY || sameEmail.id === opts.confirmedUserId || db.prepare('SELECT 1 FROM oauth_accounts WHERE user_id = ?').get(sameEmail.id);
+      if (!proven) throw new AppError('oauth_password_needed');
       link(sameEmail.id);
-      return enter(sameEmail, 'oauthLinked', invite?.workspace.id);
+      return result;
     }
 
     const user = { email: profile.email, name: profile.name || profile.email.split('@')[0]!.slice(0, 60), passwordHash: OAUTH_ONLY };
@@ -47,4 +53,10 @@ export function signInWithOAuth(db: Db, profile: OAuthProfile, opts: { invite?: 
     link(userId);
     return { userId, notice: '' };
   }).immediate();
+}
+
+/** Attaches the login to the account with the same email once its password has been given. */
+export async function linkWithPassword(db: Db, profile: OAuthProfile, password: unknown, opts: { invite?: string } = {}): Promise<OAuthSignIn> {
+  const user = await login(db, profile.email, password);
+  return signInWithOAuth(db, profile, { ...opts, confirmedUserId: user.id });
 }

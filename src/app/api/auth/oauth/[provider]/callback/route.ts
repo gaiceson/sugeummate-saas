@@ -2,8 +2,8 @@ import { cookieHeader, readCookie, SESSION_COOKIE } from '@/lib/auth/cookie';
 import { getDb } from '@/lib/db';
 import { attempt } from '@/lib/errors';
 import { found, jsonError } from '@/lib/http';
-import { fetchProfile, oauthConfig } from '@/lib/oauth/providers';
-import { OAUTH_COOKIE, OAUTH_COOKIE_PATH, verifyOAuth } from '@/lib/oauth/state';
+import { fetchProfile, oauthConfig, type OAuthProfile } from '@/lib/oauth/providers';
+import { LINK_COOKIE, LINK_PATH, OAUTH_COOKIE, OAUTH_COOKIE_PATH, OAUTH_TTL_MS, sealLink, verifyOAuth } from '@/lib/oauth/state';
 import { callbackUrl, loginError, withNotice } from '@/lib/oauth/url';
 import { clientIp, hit } from '@/lib/rate-limit';
 import { createSession, SESSION_TTL_MS } from '@/lib/services/auth';
@@ -23,10 +23,15 @@ export async function GET(req: Request, { params }: { params: Promise<{ provider
   const code = query.get('code');
   if (!login || query.has('error') || !code) return found(loginError('oauth_failed', login), [spent]);
 
+  let profile: OAuthProfile | undefined;
   const res = await attempt(async () => {
-    const profile = await fetchProfile(config, { code, verifier: login.verifier, redirectUri: callbackUrl(config.provider) });
+    profile = await fetchProfile(config, { code, verifier: login.verifier, redirectUri: callbackUrl(config.provider) });
     return signInWithOAuth(db, profile, { invite: login.invite });
   });
+  if (!res.ok && res.code === 'oauth_password_needed' && profile) {
+    const pending = sealLink(getSecret(db), { profile, next: login.next, invite: login.invite });
+    return found(LINK_PATH, [spent, cookieHeader(LINK_COOKIE, pending, { maxAge: OAUTH_TTL_MS / 1000, path: LINK_PATH })]);
+  }
   if (!res.ok) return found(res.code.startsWith('invite_') ? `/invite/${login.invite}?error=${res.code}` : loginError(res.code, login), [spent]);
   const session = createSession(db, res.value.userId).token;
   return found(withNotice(login.next, res.value.notice), [spent, cookieHeader(SESSION_COOKIE, session, { maxAge: SESSION_TTL_MS / 1000 })]);

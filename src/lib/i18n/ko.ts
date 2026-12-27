@@ -30,7 +30,8 @@ export const ko = {
   },
   auth: {
     loginTitle: '로그인', signupTitle: '무료로 시작하기', email: '이메일', password: '비밀번호', passwordHint: '8자 이상 입력하세요.', name: '이름', workspace: '상호명 (또는 활동명)',
-    oauth: { google: 'Google로 계속하기', kakao: '카카오로 계속하기' }, orEmail: '또는 이메일로 계속하기', oauthAgree: '처음이면 계정이 만들어지며, 이용약관과 개인정보처리방침에 동의하게 됩니다.',
+    oauth: { google: 'Google로 계속하기', kakao: '카카오로 계속하기' }, linkTitle: '기존 계정에 연결', linkBody: { google: '이 이메일로 만든 계정이 이미 있습니다. 비밀번호를 한 번 확인하면 다음부터 Google로 바로 로그인할 수 있습니다.', kakao: '이 이메일로 만든 계정이 이미 있습니다. 비밀번호를 한 번 확인하면 다음부터 카카오로 바로 로그인할 수 있습니다.' }, linkCta: '확인하고 연결하기', linkHint: '비밀번호를 잊었거나 직접 만든 계정이 아니라면 아래 이메일로 문의해 주세요.', linkBack: '로그인 화면으로 돌아가기',
+    orEmail: '또는 이메일로 계속하기', oauthAgree: '처음이면 계정이 만들어지며, 이용약관과 개인정보처리방침에 동의하게 됩니다.',
     loginCta: '로그인', signupCta: '가입하고 시작하기', noAccount: '아직 계정이 없나요?', hasAccount: '이미 계정이 있나요?', closed: '지금은 신규 가입을 받지 않습니다.',
     agree: '가입하면 아래 약관과 방침에 동의하게 됩니다.',
     inviteTitle: '팀 초대', inviteBody: '에서 초대했습니다. 계정을 만들면 바로 함께 사용할 수 있습니다.', inviteCta: '팀에 참여하기', inviteInvalid: '초대 링크가 만료되었거나 이미 사용되었습니다. 초대한 분께 새 링크를 요청하세요.',
@@ -86,7 +87,7 @@ export const ko = {
   flash: {
     saved: '저장했습니다.', created: '작성중으로 저장했습니다.', published: '청구서를 발행했습니다. 링크를 복사해 거래처에 보내세요.', reissued: '새 링크로 교체했습니다. 거래처에 다시 보내주세요.', relinked: '저장했습니다. 거래처명이 바뀌어 이전 링크를 닫고 새 링크를 만들었습니다. 새 링크를 보내주세요.', paid: '입금완료로 처리했습니다.', reopened: '입금완료를 취소했습니다.', rejected: '입금 내역 없음으로 처리했습니다.', issued: '세금계산서 발행 완료로 표시했습니다.', deleted: '삭제했습니다.',
     reported: '입금 완료를 알렸습니다.', requested: '세금계산서 발행을 요청했습니다.', passPaid: '결제가 완료되어 이용권이 적용되었습니다.',
-    oauthLinked: '같은 이메일로 이미 만들어져 있던 계정에 연결했습니다. 직접 만든 계정이 아니라면 사용하지 말고 문의해 주세요.', inviteSkipped: '이미 다른 사업장의 계정이 있어 팀 초대에는 참여하지 않았습니다. 다른 이메일로 초대를 받아주세요.',
+    oauthLinked: '기존 계정에 연결했습니다. 다음부터는 간편 로그인으로 바로 들어올 수 있습니다.', inviteSkipped: '이미 다른 사업장의 계정이 있어 팀 초대에는 참여하지 않았습니다. 다른 이메일로 초대를 받아주세요.',
   },
   errors: {
     invalid_input: '입력한 내용이 너무 길거나 형식이 맞지 않습니다. 다시 확인하세요.', email_invalid: '이메일 주소를 확인하세요.', password_too_short: '비밀번호는 8자 이상이어야 합니다.', email_taken: '이미 가입된 이메일입니다.', signup_disabled: '지금은 신규 가입을 받지 않습니다.', invalid_credentials: '이메일 또는 비밀번호가 맞지 않습니다.', rate_limited: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.',
@@ -94,6 +95,7 @@ export const ko = {
     items_required: '품목을 하나 이상 입력하세요.', too_many_items: '품목은 50개까지 입력할 수 있습니다.', item_invalid: '품목명, 수량, 단가를 확인하세요. 수량은 소수점 둘째 자리까지 입력할 수 있습니다.', amount_invalid: '합계 금액은 0원보다 크고 1,000억 원보다 작아야 합니다.', tax_mode_invalid: '세금 계산 방식을 선택하세요.', date_invalid: '날짜를 확인하세요. 입금 마감일은 오늘 이후, 입금일시는 지금 이전이어야 합니다.',
     biz_no_invalid: '사업자등록번호 10자리를 확인하세요.', phone_invalid: '연락처를 확인하세요.', bank_required: '사업장 설정에서 입금 계좌를 먼저 등록하세요.', bank_in_use: '입금을 기다리는 청구서가 있어 은행명, 계좌번호, 예금주를 비울 수 없습니다.', tax_issued_locked: '세금계산서를 이미 발행한 청구서라 거래처명, 금액, 세금 계산 방식은 바꿀 수 없습니다.', invalid_state: '지금 상태에서는 할 수 없는 작업입니다. 새로고침한 뒤 확인하세요.', invoice_changed: '청구 금액이 변경되었습니다. 새 금액을 확인한 뒤 다시 알려주세요.', already_reported: '이미 입금 알림을 보냈습니다.', already_requested: '이미 발행을 요청했습니다.', link_invalid: '열 수 없는 링크입니다.',
     invite_email_mismatch: '초대받은 이메일과 다른 계정입니다. 초대받은 이메일의 계정으로 다시 시도하세요.', oauth_failed: '간편 로그인을 완료하지 못했습니다. 다시 시도하세요.', oauth_unverified: '이메일 인증이 끝나지 않은 Google 계정입니다. Google에서 이메일을 인증한 뒤 다시 시도하세요.', oauth_email_required: '카카오에서 인증된 이메일을 받지 못했습니다. 이메일 제공에 동의했는지, 카카오계정 이메일이 인증되었는지 확인하세요.',
+    oauth_password_needed: '기존 계정의 비밀번호를 확인해야 연결할 수 있습니다.',
     file_invalid: 'PDF, JPG, PNG 파일만 올릴 수 있습니다. 로고는 JPG와 PNG만 가능합니다.', file_too_large: '파일은 5MB까지 올릴 수 있습니다.', invite_invalid: '초대 링크가 만료되었거나 이미 사용되었습니다.', billing_not_configured: '지금은 결제를 이용할 수 없습니다.', billing_unavailable: '결제사 응답을 받지 못했습니다. 이미 결제했다면 다시 결제하지 말고, 잠시 후 결제 내역에서 ‘결제 확인’을 누르세요.', billing_not_paid: '아직 완료된 결제가 없습니다.',
     billing_mismatch: '결제 정보가 주문과 달라 이용권을 적용하지 않았습니다. 결제되었다면 고객센터로 문의하세요.', billing_canceled: '취소된 결제입니다.', billing_downgrade: 'Business 이용 기간이 끝난 뒤 Pro를 구매할 수 있습니다.', unknown: '문제가 생겼습니다. 잠시 후 다시 시도하세요.',
   },
