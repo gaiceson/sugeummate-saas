@@ -48,7 +48,7 @@ export const ko = {
     newTitle: '새 청구서', editTitle: '청구서 수정', client: '거래처', clientName: '거래처명', contactName: '담당자명', contactEmail: '담당자 이메일', contactPhone: '담당자 연락처', optional: '선택',
     items: '품목', itemName: '품목명', qty: '수량', price: '단가(원)', amount: '금액', addItem: '품목 추가', removeItem: '품목 삭제', itemHint: '할인은 단가를 음수로 입력하세요.',
     tax: '세금 계산', taxInvoice: '세금계산서 발행 대상', taxInvoiceHint: '거래처 화면에 세금계산서 발행 요청 버튼이 표시됩니다.', taxInvoiceOff: '3.3% 공제 건은 세금계산서 발행 대상이 아닙니다.',
-    dueDate: '입금 마감일', memo: '거래처에 전할 말', supply: '공급가액', fee: '용역대금', vat: '부가세', incomeTax: '소득세 3%', localTax: '지방소득세 0.3%', total: '최종 입금액', draft: '작성중으로 저장', publish: '저장하고 링크 만들기', saveEdit: '수정 내용 저장',
+    dueDate: '입금 마감일', memo: '거래처에 전할 말', supply: '공급가액', fee: '용역대금', vat: '부가세', incomeTax: '소득세 3%', localTax: '지방소득세 0.3%', total: '최종 입금액', draft: '작성중으로 저장', bankNewTab: '새 창에서 열리며, 작성하던 내용은 그대로 남습니다.', publish: '저장하고 링크 만들기', saveEdit: '수정 내용 저장',
   },
   detail: {
     link: '거래처 전용 링크', linkHint: '로그인 없이 열 수 있는 링크입니다. 이 거래처에만 전달하세요.', open: '거래처 화면 보기', copyLink: '링크 복사', reissue: '새 링크로 교체',

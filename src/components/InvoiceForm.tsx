@@ -1,6 +1,8 @@
 'use client';
 
-import { useActionState, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useActionState, useEffect, useRef, useState } from 'react';
 import { saveInvoiceAction } from '@/app/actions';
 import type { Dict } from '@/lib/i18n';
 import { calcTax, formatWon, lineAmount, parseQuantity, parseWon, sumAmounts, TAX_MODES, type TaxMode } from '@/lib/tax';
@@ -29,13 +31,38 @@ export interface InvoiceFormValues {
 
 type TextField = 'clientName' | 'contactName' | 'contactEmail' | 'contactPhone' | 'dueDate' | 'memo';
 
+/** Opens the settings in a new tab, so that what has been typed into the invoice stays. */
+export function BankNotice({ d }: { d: Dict }) {
+  return (
+    <div className="notice" data-testid="bank-notice">
+      <div>
+        <p>{d.dash.setup}</p>
+        <p className="small">{d.form.bankNewTab}</p>
+      </div>
+      <Link href="/dashboard/settings" target="_blank" className="btn btn-s">
+        {d.dash.setupCta}
+      </Link>
+    </div>
+  );
+}
+
 /** Every field is controlled: React resets uncontrolled ones after an action, which would discard input on an error. */
-export function InvoiceForm({ initial, d, minDate }: { initial: InvoiceFormValues; d: Dict; minDate?: string }) {
+export function InvoiceForm({ initial, d, minDate, bankReady }: { initial: InvoiceFormValues; d: Dict; minDate?: string; bankReady: boolean }) {
   const t = d.form;
   const [state, action, pending] = useActionState(saveInvoiceAction, { error: null });
   const [v, setV] = useState(initial);
   const [lines, setLines] = useState<Line[]>(() => initial.items.map((i, key) => ({ ...i, key })));
   const nextKey = useRef(initial.items.length);
+
+  // Back from the settings tab: check again whether there is an account. The form keeps its input through a refresh.
+  const router = useRouter();
+  const needsBank = !v.published && (!bankReady || state.error === 'bank_required');
+  useEffect(() => {
+    if (!needsBank) return;
+    const recheck = () => document.visibilityState === 'visible' && router.refresh();
+    document.addEventListener('visibilitychange', recheck);
+    return () => document.removeEventListener('visibilitychange', recheck);
+  }, [needsBank, router]);
 
   const text = (name: TextField) => ({ id: name, name, value: v[name], onChange: (e: { target: { value: string } }) => setV({ ...v, [name]: e.target.value }) });
   const edit = (key: number, patch: Partial<Line>) => setLines(lines.map((l) => (l.key === key ? { ...l, ...patch } : l)));
@@ -179,6 +206,13 @@ export function InvoiceForm({ initial, d, minDate }: { initial: InvoiceFormValue
         <textarea {...text('memo')} maxLength={2000} />
       </section>
 
+      {/* Again next to the buttons: on a phone the top of the form is far out of sight from here. */}
+      {state.error && (
+        <div data-testid="form-error">
+          <ErrorText>{d.errors[state.error]}</ErrorText>
+        </div>
+      )}
+      {needsBank && <BankNotice d={d} />}
       <div className="row">
         {v.published ? (
           <button className="btn" disabled={pending}>
@@ -186,7 +220,7 @@ export function InvoiceForm({ initial, d, minDate }: { initial: InvoiceFormValue
           </button>
         ) : (
           <>
-            <button className="btn" name="intent" value="publish" disabled={pending}>
+            <button className="btn" name="intent" value="publish" disabled={pending || !bankReady}>
               {t.publish}
             </button>
             <button className="btn btn-line" name="intent" value="draft" disabled={pending}>

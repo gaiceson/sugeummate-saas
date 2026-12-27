@@ -17,6 +17,10 @@ async function start(page: Page, opts: { bank?: boolean } = {}): Promise<void> {
   await expect(page.getByRole('heading', { name: '수금 현황' })).toBeVisible();
   if (opts.bank === false) return;
   await page.goto('/dashboard/settings');
+  await addBank(page);
+}
+
+async function addBank(page: Page): Promise<void> {
   await page.getByLabel('은행').fill('국민은행');
   await page.getByLabel('계좌번호').fill('123456-78-901234');
   await page.getByLabel('예금주').fill('김수금');
@@ -88,15 +92,51 @@ test('세금 계산 방식을 바꾸면 입금액이 바로 바뀐다', async ({
   await expect(page.getByLabel('세금계산서 발행 대상')).toBeDisabled();
 });
 
-test('계좌가 없으면 발행이 막히고 입력한 내용은 남는다', async ({ page }) => {
+test('계좌가 없으면 저장 버튼 옆에서 안내하고, 등록하고 돌아오면 쓰던 내용으로 발행할 수 있다', async ({ page }) => {
   await start(page, { bank: false });
+  await page.setViewportSize({ width: 375, height: 740 });
   await page.goto('/dashboard/invoices/new');
   await page.getByLabel('거래처명').fill('오름커머스');
   await page.getByLabel('품목명').fill('로고');
   await page.getByLabel('단가(원)').fill('50000');
-  await page.getByRole('button', { name: '저장하고 링크 만들기' }).click();
-  await expect(page.getByTestId('flash-error')).toContainText('입금 계좌');
+  const publish = page.getByRole('button', { name: '저장하고 링크 만들기' });
+  await expect(publish).toBeDisabled();
+  await page.getByRole('button', { name: '작성중으로 저장' }).scrollIntoViewIfNeeded();
+  const notice = page.locator('form').getByTestId('bank-notice');
+  await expect(notice).toBeInViewport({ ratio: 1 });
+
+  const [settings] = await Promise.all([page.waitForEvent('popup'), notice.getByRole('link', { name: '계좌 등록하기' }).click()]);
+  await addBank(settings);
+  await settings.close();
+  // Headless tabs are always "visible", so coming back is announced by hand.
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(publish).toBeEnabled();
+  await expect(page.getByTestId('bank-notice')).toHaveCount(0);
   await expect(page.getByLabel('거래처명')).toHaveValue('오름커머스');
+  await publish.click();
+  await expect(page.getByTestId('flash-ok')).toContainText('발행했습니다');
+});
+
+test('계좌가 없어도 작성중으로 저장할 수 있고, 수정 화면의 오류는 저장 버튼 옆에도 나온다', async ({ page }) => {
+  await start(page, { bank: false });
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto('/dashboard/invoices/new');
+  await page.getByLabel('거래처명').fill('오름커머스');
+  await page.getByLabel('품목명').fill('로고');
+  await page.getByLabel('단가(원)').fill('50000');
+  const draft = page.getByRole('button', { name: '작성중으로 저장' });
+  await draft.click();
+  await expect(page.getByTestId('flash-ok')).toContainText('작성중으로 저장');
+
+  await page.getByRole('link', { name: '수정' }).click();
+  await expect(page.getByRole('button', { name: '저장하고 링크 만들기' })).toBeDisabled();
+  await expect(page.locator('form').getByTestId('bank-notice')).toBeVisible();
+  await page.getByLabel('단가(원)').fill('0');
+  await draft.click();
+  await expect(page.getByTestId('form-error')).toBeInViewport({ ratio: 1 });
+  // At the top of the form and by the buttons.
+  await expect(page.getByTestId('flash-error')).toHaveCount(2);
+  await expect(page.getByLabel('단가(원)')).toHaveValue('0');
 });
 
 test('거래처가 열람하고 입금을 알리면 판매자가 확인해 입금완료로 끝난다', async ({ page, browser }) => {

@@ -5,6 +5,7 @@ import { getDb } from '@/lib/db';
 import { getI18n } from '@/lib/i18n/server';
 import { orNotFound } from '@/lib/page';
 import { getInvoice, isEditable, listItems } from '@/lib/services/invoices';
+import { hasBankInfo } from '@/lib/services/workspace';
 
 export default async function EditInvoicePage({ params }: { params: Promise<{ id: string }> }) {
   const { workspace } = await requireAuth();
@@ -20,6 +21,7 @@ export default async function EditInvoicePage({ params }: { params: Promise<{ id
       </h1>
       <InvoiceForm
         d={d}
+        bankReady={hasBankInfo(workspace)}
         initial={{
           id,
           published: inv.published_at !== null,

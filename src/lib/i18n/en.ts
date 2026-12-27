@@ -50,7 +50,7 @@ export const en: Dict = {
     newTitle: 'New invoice', editTitle: 'Edit invoice', client: 'Client', clientName: 'Client name', contactName: 'Contact person', contactEmail: 'Contact email', contactPhone: 'Contact phone', optional: 'optional',
     items: 'Items', itemName: 'Item', qty: 'Qty', price: 'Unit price (KRW)', amount: 'Amount', addItem: 'Add item', removeItem: 'Remove item', itemHint: 'Enter a discount as a negative unit price.',
     tax: 'Tax', taxInvoice: 'Tax invoice will be issued', taxInvoiceHint: 'The client page shows a button to request it.', taxInvoiceOff: 'Invoices with 3.3% withholding do not take a tax invoice.',
-    dueDate: 'Payment due', memo: 'Message to the client', supply: 'Supply amount', fee: 'Service fee', vat: 'VAT', incomeTax: 'Income tax 3%', localTax: 'Local income tax 0.3%', total: 'Amount to pay', draft: 'Save as draft', publish: 'Save and create link', saveEdit: 'Save changes',
+    dueDate: 'Payment due', memo: 'Message to the client', supply: 'Supply amount', fee: 'Service fee', vat: 'VAT', incomeTax: 'Income tax 3%', localTax: 'Local income tax 0.3%', total: 'Amount to pay', draft: 'Save as draft', bankNewTab: 'Opens in a new tab. What you have typed stays here.', publish: 'Save and create link', saveEdit: 'Save changes',
   },
   detail: {
     link: 'Client link', linkHint: 'Anyone with this link can open the invoice. Send it to this client only.', open: 'Open client page', copyLink: 'Copy link', reissue: 'Replace link',
