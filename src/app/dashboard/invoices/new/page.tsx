@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { BankNotice, InvoiceForm } from '@/components/InvoiceForm';
+import { InvoiceForm } from '@/components/InvoiceForm';
 import { requireAuth } from '@/lib/auth/current';
 import { addDays, kstDate } from '@/lib/dates';
 import { getDb } from '@/lib/db';
@@ -12,7 +12,6 @@ export default async function NewInvoicePage() {
   const { workspace } = await requireAuth();
   const { d } = await getI18n();
   const today = kstDate();
-  const bankReady = hasBankInfo(workspace);
   return (
     <div className="stack">
       <h1>{d.form.newTitle}</h1>
@@ -24,11 +23,10 @@ export default async function NewInvoicePage() {
           </Link>
         </div>
       )}
-      {!bankReady && <BankNotice d={d} />}
       <InvoiceForm
         d={d}
         minDate={today}
-        bankReady={bankReady}
+        bankReady={hasBankInfo(workspace)}
         initial={{ published: false, clientName: '', contactName: '', contactEmail: '', contactPhone: '', taxMode: 'vat_extra', taxInvoice: true, dueDate: addDays(today, 14), memo: '', items: [{ name: '', quantity: '1', unitPrice: '' }] }}
       />
     </div>

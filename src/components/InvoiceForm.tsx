@@ -32,7 +32,7 @@ export interface InvoiceFormValues {
 type TextField = 'clientName' | 'contactName' | 'contactEmail' | 'contactPhone' | 'dueDate' | 'memo';
 
 /** Opens the settings in a new tab, so that what has been typed into the invoice stays. */
-export function BankNotice({ d }: { d: Dict }) {
+function BankNotice({ d }: { d: Dict }) {
   return (
     <div className="notice" data-testid="bank-notice">
       <div>

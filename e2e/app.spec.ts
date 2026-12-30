@@ -102,7 +102,8 @@ test('계좌가 없으면 저장 버튼 옆에서 안내하고, 등록하고 돌
   const publish = page.getByRole('button', { name: '저장하고 링크 만들기' });
   await expect(publish).toBeDisabled();
   await page.getByRole('button', { name: '작성중으로 저장' }).scrollIntoViewIfNeeded();
-  const notice = page.locator('form').getByTestId('bank-notice');
+  const notice = page.getByTestId('bank-notice');
+  await expect(notice).toHaveCount(1);
   await expect(notice).toBeInViewport({ ratio: 1 });
 
   const [settings] = await Promise.all([page.waitForEvent('popup'), notice.getByRole('link', { name: '계좌 등록하기' }).click()]);
