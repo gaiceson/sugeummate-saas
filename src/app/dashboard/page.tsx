@@ -123,9 +123,14 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
               <>
                 <h2>{t.emptyTitle}</h2>
                 <p className="soft">{t.emptyBody}</p>
-                <Link href="/dashboard/invoices/new" className="btn">
-                  {d.nav.newInvoice}
-                </Link>
+                <div className="row">
+                  <Link href="/dashboard/invoices/new" className="btn">
+                    {d.nav.newInvoice}
+                  </Link>
+                  <Link href="/dashboard/invoices/new?sample=1" className="btn btn-line">
+                    {t.trySample}
+                  </Link>
+                </div>
               </>
             )}
           </div>

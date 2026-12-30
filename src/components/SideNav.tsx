@@ -2,9 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
-export function SideNav({ links, label }: { links: [string, string][]; label: string }) {
+type Links = [href: string, text: string][];
+
+/** `support` is a second group under a divider, with `children` after its links. */
+export function SideNav({ links, label, support, supportLabel, children }: { links: Links; label: string; support: Links; supportLabel: string; children: ReactNode }) {
   const path = usePathname();
   const router = useRouter();
   // The tab just chosen, highlighted before the server answers.
@@ -16,20 +19,26 @@ export function SideNav({ links, label }: { links: [string, string][]; label: st
   }
 
   useEffect(() => {
-    for (const [href] of links) router.prefetch(href);
-  }, [links, router]);
+    for (const [href] of [...links, ...support]) router.prefetch(href);
+  }, [links, support, router]);
 
   const current = pendingHref ?? path;
+  const items = (group: Links) =>
+    group.map(([href, text]) => (
+      // onNavigate, not onClick: opening a tab in a new window must not move the highlight here.
+      <Link key={href} href={href} aria-current={current === href ? 'page' : undefined} onNavigate={() => setPendingHref(href)}>
+        {text}
+      </Link>
+    ));
   return (
     <>
       {pendingHref && pendingHref !== path && <div className="nav-progress" aria-hidden="true" />}
       <nav className="menu" aria-label={label}>
-        {links.map(([href, text]) => (
-          // onNavigate, not onClick: opening a tab in a new window must not move the highlight here.
-          <Link key={href} href={href} aria-current={current === href ? 'page' : undefined} onNavigate={() => setPendingHref(href)}>
-            {text}
-          </Link>
-        ))}
+        {items(links)}
+      </nav>
+      <nav className="menu support" aria-label={supportLabel}>
+        {items(support)}
+        {children}
       </nav>
     </>
   );

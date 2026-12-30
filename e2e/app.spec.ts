@@ -285,11 +285,12 @@ test('좁은 화면에서도 가로로 넘치지 않는다', async ({ page, brow
   await start(page);
   const link = await createInvoice(page);
   const client = await openAsClient(browser, link);
-  for (const [p, urls] of [[client, [link, '/', '/refund']], [page, ['/dashboard', '/dashboard/invoices/new', '/dashboard/billing', '/dashboard/settings', page.url()]]] as const) {
+  for (const [p, urls] of [[client, [link, '/', '/refund']], [page, ['/dashboard', '/dashboard/invoices/new', '/dashboard/billing', '/dashboard/settings', '/dashboard/guide', page.url()]]] as const) {
     await p.setViewportSize({ width: 375, height: 740 });
     for (const url of urls) {
       await p.goto(url);
       expect(await p.evaluate(() => document.documentElement.scrollWidth), url).toBeLessThanOrEqual(375);
+      await expect(p.getByRole('link', { name: 'EN', exact: true }), url).toBeVisible();
     }
   }
 });
@@ -577,4 +578,78 @@ test('결제 내역에는 실제로 결제한 건만 사용 기간과 함께 나
     expect(box.height).toBeLessThan(34);
     expect(box.x + box.width).toBeLessThanOrEqual(375 - 32);
   }
+});
+
+test('이용 가이드의 체크리스트가 실제 진행 상황을 따라간다', async ({ page, browser }) => {
+  await start(page, { bank: false });
+  await page.locator('.menu').getByRole('link', { name: '이용 가이드' }).click();
+  await expect(page.getByRole('heading', { name: '이용 가이드', level: 1 })).toBeVisible();
+  await expect(page).toHaveTitle(/이용 가이드/);
+  const progress = page.getByTestId('guide-progress');
+  await expect(progress).toHaveText('0 / 4 완료');
+  await page.getByRole('link', { name: '바로 이동: 계좌 등록' }).click();
+  await expect(page).toHaveURL(/\/dashboard\/settings$/);
+  await addBank(page);
+  const client = await openAsClient(browser, await createInvoice(page));
+  await expect(client.getByTestId('portal-total')).toBeVisible();
+  const invoice = new URL(page.url()).pathname;
+  await page.goto('/dashboard/guide');
+  await expect(progress).toHaveText('3 / 4 완료');
+  await expect(page.getByTestId('guide-preview')).toContainText('국민은행 123456-78-901234');
+  await expect(page.getByRole('link', { name: '바로 이동: 거래처 발송' })).toHaveAttribute('href', invoice);
+  await expect(page.locator('.faq details')).toHaveCount(5);
+  await page.getByText('플랜은 어떻게 다른가요?').click();
+  await expect(page.locator('.faq')).toContainText('Pro (29,000원 / 30일)');
+  await page.getByRole('link', { name: 'EN' }).click();
+  await expect(page.getByRole('heading', { name: 'User guide', level: 1 })).toBeVisible();
+  await expect(progress).toHaveText('3 / 4 done');
+  // Everything but the user's own data and the won sign is in English.
+  expect((await page.locator('#main').innerText()).replace(/한결디자인|국민은행|(?<=\d)원/g, '')).not.toMatch(/[가-힣]/);
+});
+
+test('도움말은 화면마다 다르고 문의 창에 지원 이메일이 나온다', async ({ page }) => {
+  await start(page, { bank: false });
+  const help = page.getByRole('button', { name: '도움말' });
+  const tips = page.getByTestId('help-tips');
+  await help.click();
+  await expect(page.getByRole('dialog', { name: '대시보드 도움말' })).toBeVisible();
+  await expect(tips.locator('li')).toHaveCount(3);
+  await page.keyboard.press('Escape');
+  await expect(tips).toBeHidden();
+  await page.locator('.menu').getByRole('link', { name: '새 청구서' }).click();
+  await expect(page.getByRole('heading', { name: '새 청구서' })).toBeVisible();
+  await help.click();
+  await expect(tips).toContainText('할인은');
+  await page.getByRole('link', { name: '전체 이용 가이드 보기 →' }).click();
+  await expect(page).toHaveURL(/\/dashboard\/guide$/);
+  await expect(tips).toBeHidden();
+
+  await page.locator('.side').getByRole('button', { name: '문의하기' }).click();
+  const contact = page.getByRole('dialog', { name: '문의하기' });
+  await expect(contact.getByTestId('support-email')).toHaveText('support@aiautodeck.com');
+  await expect(contact.getByRole('link', { name: '메일 쓰기' })).toHaveAttribute('href', 'mailto:support@aiautodeck.com');
+  await contact.getByRole('button', { name: '닫기' }).click();
+  await expect(contact).toBeHidden();
+  for (const [name, path] of [['이용약관', '/terms'], ['개인정보처리방침', '/privacy'], ['환불정책', '/refund']] as const) await expect(page.locator('.side').getByRole('link', { name })).toHaveAttribute('href', path);
+});
+
+test('샘플 청구서는 채워진 채로 열리고 저장하기 전에는 남지 않는다', async ({ page }) => {
+  await start(page);
+  await page.goto('/dashboard');
+  await page.getByRole('link', { name: '1클릭 샘플 청구서 체험' }).click();
+  await expect(page.getByTestId('sample-note')).toBeVisible();
+  await expect(page.getByLabel('거래처명')).toHaveValue('오름커머스');
+  await expect(page.getByTestId('item')).toHaveCount(2);
+  await expect(page.getByTestId('sum-total')).toHaveText('1,650,000원');
+  await page.goto('/dashboard');
+  await expect(page.getByTestId('active-count')).toContainText('0 / 5');
+  await page.goto('/dashboard/invoices/new?sample=1');
+  await page.getByRole('link', { name: '빈 청구서로 시작' }).click();
+  await expect(page.getByLabel('거래처명')).toHaveValue('');
+  await expect(page.getByTestId('item')).toHaveCount(1);
+  await page.goto('/dashboard/invoices/new?sample=1');
+  await page.getByRole('button', { name: '저장하고 링크 만들기' }).click();
+  await expect(page.getByTestId('flash-ok')).toContainText('발행했습니다');
+  await page.goto('/dashboard');
+  await expect(page.getByRole('link', { name: '1클릭 샘플 청구서 체험' })).toHaveCount(0);
 });

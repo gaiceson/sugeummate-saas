@@ -8,6 +8,9 @@ export const BUSINESS = {
   email: 'gaiceson@gmail.com',
 } as const;
 
+/** 이용 문의를 받는 주소. The legal contact above is the one printed in the business details. */
+export const SUPPORT_EMAIL = 'support@aiautodeck.com';
+
 export const LEGAL_UPDATED = '2026년 12월 27일';
 export type LegalDoc = 'terms' | 'privacy' | 'refund';
 

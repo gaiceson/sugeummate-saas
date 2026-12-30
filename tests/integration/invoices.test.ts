@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '@/lib/db';
 import { exportCsv } from '@/lib/services/export';
-import { countActive, createInvoice, deleteInvoice, deriveStatus, getInvoice, getInvoiceDetail, getSummary, listInvoices, markOverdue, markPaid, markTaxIssued, publishInvoice, rejectReport, reissueLink, reopenInvoice, taxRef, updateInvoice } from '@/lib/services/invoices';
+import { countActive, createInvoice, deleteInvoice, deriveStatus, getInvoice, getInvoiceDetail, getProgress, getSummary, listInvoices, markOverdue, markPaid, markTaxIssued, publishInvoice, rejectReport, reissueLink, reopenInvoice, taxRef, updateInvoice } from '@/lib/services/invoices';
 import { getPortal, isPreviewBot, loadPortalFile, recordView, reportPayment, requestTaxInvoice } from '@/lib/services/portal';
 import { loadFile, removeFile, updateSettings, uploadFile } from '@/lib/services/workspace';
 import { saveFile } from '@/lib/files/storage';
@@ -343,6 +343,29 @@ describe('요약과 검색', () => {
     expect(listInvoices(db, ws(), { status: 'paid' }).total).toBe(0);
     expect(listInvoices(db, ws(), { status: 'unpaid' }).total).toBe(2);
     expect(listInvoices(db, ws(), {}, { limit: 1, offset: 1 }).rows).toHaveLength(1);
+  });
+});
+
+describe('이용 가이드 체크리스트', () => {
+  it('발행, 열람, 입금 순서로 완료되고 다른 사업장의 청구서는 세지 않는다', async () => {
+    issue(db, await makeTenant(db));
+    expect(getProgress(db, ws())).toEqual({ published: false, viewed: false, paid: false, latestId: null });
+    createInvoice(db, ws(), ACTOR, input(), { now: NOW });
+    expect(getProgress(db, ws()).published).toBe(false);
+    const { id } = issue(db, a);
+    expect(getProgress(db, ws())).toEqual({ published: true, viewed: false, paid: false, latestId: id });
+    recordView(db, id, '198.51.100.1', UA, NOW);
+    expect(getProgress(db, ws())).toMatchObject({ viewed: true, paid: false });
+    markPaid(db, ws(), ACTOR, id, NOW);
+    expect(getProgress(db, ws())).toMatchObject({ viewed: true, paid: true });
+  });
+  it('아직 입금되지 않은 청구서로 안내하고, 지운 청구서로는 보내지 않는다', () => {
+    const { id: first } = issue(db, a);
+    const { id: second } = issue(db, a);
+    markPaid(db, ws(), ACTOR, second, NOW);
+    expect(getProgress(db, ws()).latestId).toBe(first);
+    deleteInvoice(db, ws(), ACTOR, first, NOW);
+    expect(getProgress(db, ws()).latestId).toBe(second);
   });
 });
 

@@ -341,6 +341,25 @@ export function listInvoices(db: Db, workspaceId: string, f: InvoiceFilter = {},
   return { rows, total };
 }
 
+export interface Progress {
+  published: boolean;
+  viewed: boolean;
+  paid: boolean;
+  /** The newest issued invoice still waiting for payment, else the newest issued one. */
+  latestId: string | null;
+}
+
+/** 이용 가이드의 체크리스트. A step once done stays done, so deleted invoices count too, but are never linked to. */
+export function getProgress(db: Db, workspaceId: string): Progress {
+  const s = db
+    .prepare('SELECT MAX(published_at IS NOT NULL) AS published, MAX(view_count > 0 OR paid_at IS NOT NULL) AS viewed, MAX(paid_at IS NOT NULL) AS paid FROM invoices WHERE workspace_id = ?')
+    .get(workspaceId) as { published: number | null; viewed: number | null; paid: number | null };
+  const latest = db
+    .prepare('SELECT id FROM invoices WHERE workspace_id = ? AND deleted_at IS NULL AND published_at IS NOT NULL ORDER BY paid_at IS NOT NULL, published_at DESC LIMIT 1')
+    .get(workspaceId) as { id: string } | undefined;
+  return { published: s.published === 1, viewed: s.viewed === 1, paid: s.paid === 1, latestId: latest?.id ?? null };
+}
+
 export interface Summary {
   billed: number;
   collected: number;

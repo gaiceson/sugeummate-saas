@@ -47,12 +47,12 @@ export function SiteHeader({ d, locale, loggedIn }: { d: Dict; locale: Locale; l
   );
 }
 
-export function LegalLinks({ d }: { d: Dict }) {
+export function LegalLinks({ d, refund = d.footer.refund }: { d: Dict; refund?: string }) {
   return (
     <nav className="links" aria-label={d.common.legalNav}>
       <Link href="/terms">{d.footer.terms}</Link>
       <Link href="/privacy">{d.footer.privacy}</Link>
-      <Link href="/refund">{d.footer.refund}</Link>
+      <Link href="/refund">{refund}</Link>
     </nav>
   );
 }
